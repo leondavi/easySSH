@@ -272,7 +272,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 .cta-meta { margin-top: 14px; font-size: 13.5px; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .cta-meta a { color: var(--text-2); text-decoration-color: color-mix(in srgb, var(--crab) 50%, transparent); text-underline-offset: 3px; }
 .cta-meta a:hover { color: var(--crab); }
-#hero-version:empty { display: none; }
+#hero-version:empty, #hero-downloads:empty { display: none; }
 
 /* Hero scene: the logo as the hub, tunnels out to servers. */
 .scene { position: relative; width: 100%; }
@@ -845,6 +845,7 @@ footer { border-top: 0.5px solid var(--divider); padding: 30px 0 40px; font-size
       </div>
       <p class="cta-meta">
         <span id="hero-version"></span>
+        <span id="hero-downloads"></span>
         <a id="hero-alt" href="#download" hidden></a>
         <span>MIT licence · Built in Rust</span>
       </p>
@@ -1273,7 +1274,7 @@ images/0001.png</span>
       <span class="kicker">Get easySSH</span>
       <h2>Install it in a minute.</h2>
       <p>Free and open source, for macOS, Windows and Debian/Ubuntu.</p>
-      <span class="ver-pill" id="dl-version-pill" hidden><span class="led green"></span><span id="dl-version"></span></span>
+      <span class="ver-pill" id="dl-version-pill" hidden><span class="led green"></span><span id="dl-version"></span><span id="dl-downloads"></span></span>
     </div>
 
     <div class="dl-grid">
@@ -1511,15 +1512,29 @@ images/0001.png</span>
   };
   const assets = {};   // key -> { url, name }
 
+  // Installers people download by hand. The updater's .app.tar.gz files are
+  // left out so an auto-update is not counted as a second download.
+  const INSTALLER = /\.(dmg|exe|msi|deb)$/;
+  let downloads = 0;
+
+  // One call for every release: the newest stable one supplies the links,
+  // and all of them together supply the download count.
   async function loadRelease() {
     try {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 6000);
-      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`,
+      const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`,
         { headers: { Accept: "application/vnd.github+json" }, signal: ctl.signal });
       clearTimeout(t);
       if (!res.ok) throw new Error(res.status);
-      const rel = await res.json();
+      const all = (await res.json()).filter((r) => !r.draft);
+      for (const r of all)
+        for (const a of r.assets || [])
+          if (INSTALLER.test(a.name)) downloads += a.download_count || 0;
+      const rel = all
+        .filter((r) => !r.prerelease)
+        .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))[0];
+      if (!rel) return null;
       for (const [key, suf] of Object.entries(SUFFIX)) {
         const a = (rel.assets || []).find((x) => x.name.endsWith(suf));
         if (a) assets[key] = { url: a.browser_download_url, name: a.name };
@@ -1543,6 +1558,11 @@ images/0001.png</span>
       document.getElementById("dl-version").textContent = `Latest release: ${tag}`;
       document.getElementById("dl-version-pill").hidden = false;
       document.getElementById("mock-version").textContent = tag;
+    }
+    if (downloads > 0) {
+      const n = `${downloads.toLocaleString("en-US")} download${downloads === 1 ? "" : "s"}`;
+      document.getElementById("hero-downloads").textContent = n;
+      document.getElementById("dl-downloads").textContent = ` · ${n}`;
     }
   }
 
