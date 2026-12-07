@@ -269,6 +269,12 @@ pub struct Settings {
     /// gives it. `None` leaves the choice to easySSH, as before this existed.
     #[serde(default)]
     pub terminal: Option<String>,
+    /// The sidebar order the user arranged, as profile ids. Empty means the
+    /// automatic order (live first, then most recently used). Ids not present
+    /// now are kept, so hosts from another `.ssh` location keep their place
+    /// for when the user switches back.
+    #[serde(default)]
+    pub profile_order: Vec<String>,
 }
 
 /// `serde` needs a function to default a `bool` to true.
@@ -283,6 +289,7 @@ impl Default for Settings {
             show_config_hosts: true,
             auto_restore_tunnels: true,
             terminal: None,
+            profile_order: Vec::new(),
         }
     }
 }

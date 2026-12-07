@@ -159,6 +159,66 @@ pub async fn save_profile(
     Ok(profile)
 }
 
+/// The longest name the sidebar will take. Anything longer is a paste gone
+/// wrong, not a name.
+const MAX_NAME: usize = 80;
+
+/// Give a connection a new display name, from the sidebar.
+///
+/// A host read from the ssh config becomes the user's own, as any edit makes
+/// it, and keeps answering to its old alias so `ssh <alias>` still works.
+#[tauri::command]
+pub async fn rename_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    name: String,
+) -> Result<Profile, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("a connection needs a name".into());
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(format!("keep the name under {MAX_NAME} characters"));
+    }
+    if name.contains(|c: char| c.is_control()) {
+        return Err("the name cannot contain line breaks".into());
+    }
+
+    let mut inner = state.inner.lock().await;
+    let profile = inner
+        .profile_mut(&profile_id)
+        .ok_or("that connection no longer exists")?;
+    if profile.name == name {
+        return Ok(profile.clone());
+    }
+    if profile.from_config && profile.config_alias.is_none() {
+        profile.config_alias = Some(profile.name.clone());
+    }
+    profile.name = name;
+    profile.from_config = false;
+    profile.customized = true;
+    let renamed = profile.clone();
+    inner.persist().map_err(err)?;
+    Ok(renamed)
+}
+
+/// Remember the order the user arranged the sidebar in. An empty list goes
+/// back to the automatic order.
+#[tauri::command]
+pub async fn set_profile_order(
+    state: State<'_, AppState>,
+    order: Vec<String>,
+) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    let order: Vec<String> = order
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    let mut inner = state.inner.lock().await;
+    inner.settings.profile_order = order;
+    store::save_settings(&inner.settings).map_err(err)
+}
+
 #[tauri::command]
 pub async fn delete_profile(
     app: AppHandle,

@@ -369,6 +369,8 @@ fn main() {
             commands::app_settings,
             commands::import_ssh_host,
             commands::set_show_config_hosts,
+            commands::rename_profile,
+            commands::set_profile_order,
             commands::app_version,
             commands::restore_tunnels,
             commands::detect_passwordless,
