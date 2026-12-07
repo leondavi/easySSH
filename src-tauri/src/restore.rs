@@ -166,6 +166,54 @@ pub async fn sweep_now<R: Runtime>(app: &AppHandle<R>, profile_id: &str) -> Swep
     run(app, false, Some(profile_id)).await
 }
 
+/// The session for a connection, reopened first if it can no longer open a
+/// channel — for work the user is waiting on, such as browsing or moving files.
+///
+/// The sweep only supervises sessions that carry forwards, and only on its
+/// timer, so a session that died under the user (the laptop slept, the Wi-Fi
+/// changed) is still in the map when they next open the file browser. Handing
+/// that dead handle to a transfer fails with russh's bare "Channel send
+/// error", or hangs outright when the socket is half-open. Checking first, and
+/// rebuilding the session the way the sweep would, makes the file actions work
+/// again instead of telling the user to disconnect and reconnect.
+pub async fn usable_handle<R: Runtime>(
+    app: &AppHandle<R>,
+    profile_id: &str,
+) -> Result<Arc<Handle<Client>>, String> {
+    let state = app.state::<AppState>();
+    let current = || async {
+        state
+            .inner
+            .lock()
+            .await
+            .sessions
+            .get(profile_id)
+            .map(|live| live.session.handle.clone())
+            .ok_or_else(|| "connect to the host first".to_string())
+    };
+
+    let handle = current().await?;
+    if ssh::healthy(&handle).await {
+        return Ok(handle);
+    }
+
+    // Rebuild under the sweep's lock, so this and a sweep cannot both replace
+    // the session. A sweep may have done it while we waited, so look again.
+    let _busy = state.sweeping.lock().await;
+    let handle = current().await?;
+    if ssh::healthy(&handle).await {
+        return Ok(handle);
+    }
+    log::warn!("session {profile_id} is dead; reopening it for a file action");
+    match rebuild_session(app, profile_id, true).await {
+        Ok(true) => current().await,
+        Ok(false) => Err("connect to the host first".into()),
+        Err(why) => Err(format!(
+            "the connection to the server dropped and could not be reopened: {why}"
+        )),
+    }
+}
+
 async fn run<R: Runtime>(app: &AppHandle<R>, respect_setting: bool, only: Option<&str>) -> Swept {
     let state = app.state::<AppState>();
     let mut swept = Swept::default();
@@ -204,7 +252,7 @@ async fn run<R: Runtime>(app: &AppHandle<R>, respect_setting: bool, only: Option
             swept.tunnels_restarted += restart_dead_tunnels(app, &profile_id).await;
         } else {
             log::warn!("session {profile_id} can no longer carry a forward; rebuilding");
-            match rebuild_session(app, &profile_id).await {
+            match rebuild_session(app, &profile_id, false).await {
                 Ok(true) => swept.sessions_rebuilt += 1,
                 Ok(false) => {}
                 Err(_) => swept.sessions_failed += 1,
@@ -361,8 +409,14 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
 /// on it.
 ///
 /// Returns `Ok(false)` when nothing was attempted — the session went away, or
-/// it is still inside its backoff window after a failure.
-async fn rebuild_session<R: Runtime>(app: &AppHandle<R>, profile_id: &str) -> Result<bool, String> {
+/// it is still inside its backoff window after a failure. `ignore_backoff` is
+/// for a user who is waiting on the result: the backoff exists to spare a
+/// server from a timer, not from someone pressing a button.
+async fn rebuild_session<R: Runtime>(
+    app: &AppHandle<R>,
+    profile_id: &str,
+    ignore_backoff: bool,
+) -> Result<bool, String> {
     let state = app.state::<AppState>();
 
     let Some((profile, secret, known_hosts, wanted)) = ({
@@ -370,7 +424,7 @@ async fn rebuild_session<R: Runtime>(app: &AppHandle<R>, profile_id: &str) -> Re
         let live = inner.sessions.get(profile_id);
         match (live, inner.profile(profile_id)) {
             (Some(live), Some(profile)) => {
-                if live.next_restore.is_some_and(|at| Instant::now() < at) {
+                if !ignore_backoff && live.next_restore.is_some_and(|at| Instant::now() < at) {
                     None // still backing off from the last failure
                 } else {
                     let wanted: Vec<Tunnel> = profile
@@ -911,5 +965,42 @@ mod tests {
         // than never.
         assert_eq!(backoff(9), backoff(4));
         assert!(backoff(9) <= Duration::from_secs(600));
+    }
+    /// The bug behind "Channel send error" in the file browser: the session
+    /// died, nothing had noticed, and the transfer was handed the dead handle.
+    /// A file action must reopen the session and then work — even for a
+    /// connection with no forwards, which the sweep never looks at.
+    #[tokio::test]
+    async fn a_file_action_reopens_a_dead_session() {
+        let rig = rig("files").await;
+        {
+            let state = rig.app.state::<AppState>();
+            let mut inner = state.inner.lock().await;
+            let live = inner.sessions.get_mut(PID).unwrap();
+            live.desired.clear();
+            // A failed timer rebuild must not make the user wait out its backoff.
+            live.next_restore = Some(Instant::now() + Duration::from_secs(300));
+        }
+        let before = usable_handle(rig.app.handle(), PID).await.expect("alive");
+
+        rig.net.cut();
+        let after = usable_handle(rig.app.handle(), PID)
+            .await
+            .expect("the session should have been reopened");
+        assert!(!Arc::ptr_eq(&before, &after), "the dead handle came back");
+        let out = ssh::exec(&after, "echo hi").await.expect("a channel opens");
+        assert!(out.stdout.contains("echo hi"), "{}", out.stdout);
+    }
+
+    #[tokio::test]
+    async fn a_file_action_without_a_session_asks_to_connect() {
+        let app = mock_builder()
+            .manage(AppState::default())
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let Err(err) = usable_handle(app.handle(), "nobody").await else {
+            panic!("there is no session to use");
+        };
+        assert_eq!(err, "connect to the host first");
     }
 }

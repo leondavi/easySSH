@@ -1262,19 +1262,13 @@ pub async fn probe_statuses(state: State<'_, AppState>) -> Result<Vec<ProbeStatu
 
 // ------------------------------------------------------------------- files
 
-/// The live SSH handle for a connection, or a sentence saying why not.
+/// The live SSH handle for a connection, reopened if it has died, or a
+/// sentence saying why not.
 async fn live_handle(
-    state: &AppState,
+    app: &AppHandle,
     profile_id: &str,
 ) -> Result<Arc<russh::client::Handle<ssh::Client>>, String> {
-    state
-        .inner
-        .lock()
-        .await
-        .sessions
-        .get(profile_id)
-        .map(|live| live.session.handle.clone())
-        .ok_or_else(|| "connect to the host first".to_string())
+    crate::restore::usable_handle(app, profile_id).await
 }
 
 /// Forward transfer progress to the UI, at most ten times a second. A large
@@ -1312,12 +1306,11 @@ fn progress_reporter(
 #[tauri::command]
 pub async fn send_path(
     app: AppHandle,
-    state: State<'_, AppState>,
     profile_id: String,
     local_path: String,
     remote_dir: String,
 ) -> Result<crate::transfer::Outcome, String> {
-    let handle = live_handle(&state, &profile_id).await?;
+    let handle = live_handle(&app, &profile_id).await?;
     let progress = progress_reporter(&app, &profile_id, "send");
     crate::transfer::send(&handle, Path::new(&local_path), &remote_dir, progress)
         .await
@@ -1328,7 +1321,6 @@ pub async fn send_path(
 #[tauri::command]
 pub async fn receive_path(
     app: AppHandle,
-    state: State<'_, AppState>,
     profile_id: String,
     remote_path: String,
     local_dir: String,
@@ -1336,7 +1328,7 @@ pub async fn receive_path(
     if local_dir.trim().is_empty() {
         return Err("choose a folder on this computer to save into".into());
     }
-    let handle = live_handle(&state, &profile_id).await?;
+    let handle = live_handle(&app, &profile_id).await?;
     let progress = progress_reporter(&app, &profile_id, "receive");
     crate::transfer::receive(&handle, &remote_path, Path::new(&local_dir), progress)
         .await
@@ -1346,11 +1338,11 @@ pub async fn receive_path(
 /// List a directory on the server, for browsing to a file or a destination.
 #[tauri::command]
 pub async fn list_remote_dir(
-    state: State<'_, AppState>,
+    app: AppHandle,
     profile_id: String,
     dir: String,
 ) -> Result<crate::transfer::RemoteListing, String> {
-    let handle = live_handle(&state, &profile_id).await?;
+    let handle = live_handle(&app, &profile_id).await?;
     crate::transfer::list_remote(&handle, &dir)
         .await
         .map_err(anyhow_err)
