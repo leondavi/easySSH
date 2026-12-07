@@ -1,0 +1,1592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>easySSH — SSH, minus the fiddly bits</title>
+<meta name="description" content="easySSH is a free, open-source SSH connection manager for macOS, Windows and Debian/Ubuntu. Type your password once: it sets up key login, opens a connected terminal, keeps tunnels alive through sleep and Wi-Fi changes, and shares files with agents on your server by link." />
+<meta name="theme-color" content="#f26b21" />
+<meta property="og:title" content="easySSH — SSH, minus the fiddly bits" />
+<meta property="og:description" content="Type your password once. Never type it again. Key login, a connected terminal, self-healing tunnels and share-by-link for agents on your servers." />
+<meta property="og:image" content="icon.png" />
+<link rel="icon" type="image/png" href="icon.png" />
+<link rel="apple-touch-icon" href="icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" />
+<style>
+/* ==========================================================================
+   Tokens — lifted from ui/styles.css so the site wears the app's colours.
+   ======================================================================== */
+:root {
+  --crab:        #f26b21;
+  --crab-hi:     #ff9a4d;
+  --crab-deep:   #c9480f;
+  --crab-gloss:  linear-gradient(180deg, #ffa25a 0%, #f47a2e 48%, #e35d17 100%);
+  --crab-sheen:  linear-gradient(180deg, rgba(255,255,255,0.38), rgba(255,255,255,0) 55%);
+  --crab-glow:   0 6px 18px -8px rgba(242, 107, 33, 0.65);
+  --accent-ring: rgba(242, 107, 33, 0.32);
+
+  --blue:   #007aff;
+  --green:  #34c759;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --red:    #ff3b30;
+
+  --page:
+    radial-gradient(1200px 700px at 100% -10%, rgba(242, 107, 33, 0.16), transparent 62%),
+    radial-gradient(1000px 700px at -10% 30%, rgba(96, 120, 255, 0.07), transparent 60%),
+    #f4f4f6;
+  --bg:           #f4f4f6;
+  --bg-sidebar:   rgba(248, 248, 250, 0.62);
+  --bg-card:      #ffffff;
+  --glass:        rgba(255, 255, 255, 0.66);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-edge:   rgba(255, 255, 255, 0.75);
+  --glass-line:   rgba(0, 0, 0, 0.07);
+  --bg-inset:     rgba(118, 118, 128, 0.09);
+  --bg-hover:     rgba(0, 0, 0, 0.045);
+  --bg-active:    rgba(0, 0, 0, 0.075);
+
+  --text:   #1d1d1f;
+  --text-2: #6b6b72;
+  --text-3: #9a9aa1;
+
+  --border:        rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --divider:       rgba(0, 0, 0, 0.06);
+
+  --shadow-card:  0 0 0 0.5px var(--glass-line), 0 1px 2px rgba(0,0,0,0.04),
+                  0 10px 30px -14px rgba(20, 20, 40, 0.18), inset 0 1px 0 var(--glass-edge);
+  --shadow-btn:   0 0.5px 1px rgba(0,0,0,0.10), inset 0 0.5px 0 rgba(255,255,255,0.7);
+  --shadow-sheet: 0 30px 80px -20px rgba(20, 20, 40, 0.40), 0 0 0 0.5px rgba(0,0,0,0.10),
+                  inset 0 1px 0 var(--glass-edge);
+  --blur: saturate(175%) blur(26px);
+
+  --term-bg:   #17171a;
+  --term-text: #e9e9ee;
+  --term-dim:  #8d8d96;
+
+  --wire-track: rgba(0, 0, 0, 0.07);
+  --node-bg:    rgba(255, 255, 255, 0.86);
+
+  --radius:    8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 22px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  --font-app: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+             "Segoe UI", Inter, system-ui, sans-serif;
+  --font-ui: "Geist", var(--font-app);
+  --font-display: "Geist", var(--font-app);
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --gutter: clamp(16px, 4vw, 40px);
+  --maxw: 1200px;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --crab:        #ff7a2e;
+    --crab-hi:     #ffa35f;
+    --crab-deep:   #d4541a;
+    --crab-gloss:  linear-gradient(180deg, #ffa963 0%, #ff8034 46%, #e8601c 100%);
+    --crab-glow:   0 8px 22px -8px rgba(255, 122, 46, 0.55);
+    --accent-ring: rgba(255, 122, 46, 0.40);
+
+    --blue:   #0a84ff;
+    --green:  #32d74b;
+    --red:    #ff453a;
+
+    --page:
+      radial-gradient(1200px 700px at 100% -10%, rgba(255, 122, 46, 0.20), transparent 60%),
+      radial-gradient(1000px 700px at -10% 30%, rgba(90, 100, 190, 0.15), transparent 60%),
+      #121214;
+    --bg:           #121214;
+    --bg-sidebar:   rgba(28, 28, 32, 0.58);
+    --bg-card:      #232326;
+    --glass:        rgba(40, 40, 46, 0.52);
+    --glass-strong: rgba(44, 44, 50, 0.80);
+    --glass-edge:   rgba(255, 255, 255, 0.06);
+    --glass-line:   rgba(255, 255, 255, 0.07);
+    --bg-inset:     rgba(255, 255, 255, 0.055);
+    --bg-hover:     rgba(255, 255, 255, 0.06);
+    --bg-active:    rgba(255, 255, 255, 0.10);
+
+    --text:   #f5f5f7;
+    --text-2: #a4a4aa;
+    --text-3: #6f6f76;
+
+    --border:        rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider:       rgba(255, 255, 255, 0.07);
+
+    --shadow-card:  0 0 0 0.5px var(--glass-line), 0 14px 34px -16px rgba(0,0,0,0.75),
+                    inset 0 1px 0 var(--glass-edge);
+    --shadow-btn:   0 0.5px 1px rgba(0,0,0,0.5), inset 0 0.5px 0 rgba(255,255,255,0.10);
+    --shadow-sheet: 0 34px 90px -20px rgba(0,0,0,0.8), 0 0 0 0.5px rgba(255,255,255,0.10),
+                    inset 0 1px 0 var(--glass-edge);
+
+    --term-bg:   #0c0c0e;
+    --wire-track: rgba(255, 255, 255, 0.08);
+    --node-bg:    rgba(38, 38, 44, 0.86);
+  }
+}
+
+/* ==========================================================================
+   Base
+   ======================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; padding: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--page);
+  background-color: var(--bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+img, svg { display: block; max-width: 100%; }
+a { color: inherit; }
+code, kbd, pre, .mono { font-family: var(--font-mono); }
+::selection { background: var(--accent-ring); }
+:focus-visible { outline: 2px solid var(--crab); outline-offset: 2px; border-radius: 6px; }
+
+.wrap { width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 12px; top: 12px; z-index: 100; background: var(--bg-card); padding: 8px 12px; }
+
+.crab-text {
+  background: var(--crab-gloss);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+}
+
+/* Buttons, in the app's idiom: glossy crab primary, glass secondary. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 20px;
+  font: 600 15px/1 var(--font-ui);
+  color: var(--text);
+  text-decoration: none;
+  background: var(--glass-strong);
+  border: 0.5px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-btn);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 90ms var(--ease), background 120ms var(--ease), box-shadow 160ms var(--ease);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.btn:hover { background: var(--bg-card); }
+.btn:active { transform: scale(0.975); }
+.btn svg { width: 17px; height: 17px; fill: currentColor; flex: none; }
+.btn-primary {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--crab-deep) 70%, transparent);
+  background: var(--crab-sheen), var(--crab-gloss);
+  box-shadow: var(--crab-glow), inset 0 0.5px 0 rgba(255,255,255,0.45), 0 0 0 0.5px rgba(0,0,0,0.05);
+  text-shadow: 0 1px 1px rgba(120, 40, 0, 0.25);
+}
+.btn-primary:hover {
+  background: linear-gradient(rgba(255,255,255,0.10), rgba(255,255,255,0.10)), var(--crab-sheen), var(--crab-gloss);
+  box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--crab) 70%, transparent), inset 0 0.5px 0 rgba(255,255,255,0.45);
+}
+.btn-lg { min-height: 52px; padding: 0 24px; font-size: 16px; border-radius: 14px; }
+.btn-sm { min-height: 34px; padding: 0 14px; font-size: 13.5px; border-radius: 10px; }
+
+/* ==========================================================================
+   Nav
+   ======================================================================== */
+.nav {
+  position: sticky; top: 0; z-index: 50;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  border-bottom: 0.5px solid var(--divider);
+}
+.nav-inner { display: flex; align-items: center; gap: 20px; height: 62px; }
+.nav-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
+.nav-brand img {
+  width: 38px; height: 38px;
+  filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--crab) 45%, transparent));
+}
+.wordmark { font: 700 20px/1 var(--font-display); letter-spacing: -0.04em; }
+.nav-links { display: flex; gap: 4px; margin-left: auto; list-style: none; }
+.nav-links a {
+  display: block; padding: 8px 12px; border-radius: 9px;
+  font-size: 14.5px; font-weight: 500; color: var(--text-2); text-decoration: none;
+}
+.nav-links a:hover { color: var(--text); background: var(--bg-hover); }
+.nav .btn { flex: none; }
+.gh-link svg { width: 20px; height: 20px; fill: currentColor; }
+@media (max-width: 820px) { .nav-links .opt { display: none; } }
+@media (max-width: 560px) {
+  .nav-links { display: none; }
+  .nav .btn { margin-left: auto; }
+}
+
+/* ==========================================================================
+   Hero
+   ======================================================================== */
+.hero { position: relative; padding: clamp(36px, 7vw, 84px) 0 clamp(40px, 6vw, 72px); }
+.hero-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 48px); align-items: center;
+}
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 12px 6px 8px;
+  font-size: 13px; font-weight: 600; color: var(--text-2);
+  background: var(--glass); border-radius: 999px;
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.eyebrow .pill {
+  padding: 2px 8px; border-radius: 999px; color: #fff;
+  background: var(--crab-sheen), var(--crab-gloss);
+  font-size: 11.5px; letter-spacing: 0.02em;
+}
+.hero h1 {
+  margin-top: 22px;
+  font: 700 clamp(44px, 6.4vw, 78px)/1.0 var(--font-display);
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+.hero .tagline {
+  margin-top: 18px;
+  font: 550 clamp(20px, 2.2vw, 24px)/1.3 var(--font-display);
+  letter-spacing: -0.025em;
+}
+.hero .lead {
+  text-wrap: pretty;
+  margin-top: 14px; max-width: 34em;
+  font-size: clamp(16px, 1.5vw, 18px); color: var(--text-2);
+}
+.cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; align-items: center; }
+.cta-meta { margin-top: 14px; font-size: 13.5px; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.cta-meta a { color: var(--text-2); text-decoration-color: color-mix(in srgb, var(--crab) 50%, transparent); text-underline-offset: 3px; }
+.cta-meta a:hover { color: var(--crab); }
+#hero-version:empty { display: none; }
+
+/* Hero scene: the logo as the hub, tunnels out to servers. */
+.scene { position: relative; width: 100%; }
+.scene svg { width: 100%; height: auto; overflow: visible; }
+.scene .halo { fill: url(#halo); transform-box: fill-box; transform-origin: center; animation: breathe 5.5s ease-in-out infinite; }
+.scene .orbit { fill: none; stroke: color-mix(in srgb, var(--crab) 45%, transparent); stroke-width: 1.2; stroke-dasharray: 2 9; stroke-linecap: round;
+  transform-box: fill-box; transform-origin: center; animation: spin 60s linear infinite; }
+.scene .orbit.o2 { stroke-dasharray: 1 14; opacity: 0.6; animation-duration: 90s; animation-direction: reverse; }
+.scene .track { fill: none; stroke: var(--wire-track); stroke-width: 9; stroke-linecap: round; }
+.scene .wire { fill: none; stroke: url(#wire); stroke-width: 2.4; stroke-linecap: round; filter: url(#soft-glow); }
+.scene .flow { fill: none; stroke: #fff; stroke-opacity: 0.85; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 1 16;
+  animation: flow 1.6s linear infinite; mix-blend-mode: overlay; }
+.scene .pkt { fill: var(--crab-hi); filter: url(#soft-glow); }
+.scene .pkt.back { fill: var(--blue); }
+.scene .node { fill: var(--node-bg); stroke: var(--glass-line); stroke-width: 1; filter: url(#node-shadow); }
+.scene .node-title { font: 700 16px var(--font-ui); fill: var(--text); letter-spacing: -0.01em; }
+.scene .node-sub { font: 400 11.5px var(--font-mono); fill: var(--text-2); }
+.scene .lbl { font: 600 10.5px var(--font-ui); fill: var(--text-2); letter-spacing: 0.04em; text-transform: uppercase; }
+.scene .lbl-pill { fill: var(--glass-strong); stroke: color-mix(in srgb, var(--crab) 40%, transparent); stroke-width: 1; }
+.scene .lbl-crab { fill: var(--crab-deep); }
+.scene .led-g { fill: var(--green); }
+.scene .led-b { fill: var(--blue); }
+.scene .led-y { fill: var(--yellow); }
+.scene .led-ring-g { fill: color-mix(in srgb, var(--green) 25%, transparent); }
+.scene .led-ring-b { fill: color-mix(in srgb, var(--blue) 25%, transparent); }
+.scene .term { fill: var(--term-bg); }
+.scene .term-bar { fill: #2a2a2f; }
+.scene .term-text { font: 400 10.5px var(--font-mono); fill: var(--term-text); }
+.scene .term-dim { fill: var(--term-dim); }
+.scene .term-crab { fill: #ff9a4d; }
+.scene .term-ok { fill: #32d74b; }
+.scene .cursor { fill: #ff9a4d; animation: blink 1.1s steps(1) infinite; }
+.scene .you { font: 650 13px var(--font-display); fill: var(--text-2); }
+.scene .file-body { fill: url(#gloss); }
+.scene .file-fold { fill: #ffd2ad; }
+
+@keyframes breathe { 0%,100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(1.06); opacity: 1; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes flow { to { stroke-dashoffset: -34; } }
+@keyframes blink { 50% { opacity: 0; } }
+
+@media (max-width: 480px) {
+  .hide-sm { display: none; }
+  .eyebrow { font-size: 12.5px; }
+  .hero .cta-row .btn { width: 100%; }
+}
+@media (max-width: 900px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); }
+  .scene { max-width: 620px; margin: 0 auto; }
+}
+
+/* ==========================================================================
+   Sections
+   ======================================================================== */
+section { scroll-margin-top: 72px; }
+.section { padding: clamp(56px, 9vw, 110px) 0; }
+.section-head { max-width: 720px; margin-bottom: clamp(28px, 4vw, 48px); }
+.section-head.center { margin-left: auto; margin-right: auto; text-align: center; }
+.kicker {
+  font: 700 12.5px/1 var(--font-ui); letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--crab);
+}
+.section h2 {
+  margin-top: 12px;
+  font: 700 clamp(32px, 4.2vw, 48px)/1.06 var(--font-display);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.section-head p { text-wrap: pretty; margin-top: 14px; font-size: clamp(16px, 1.5vw, 18.5px); color: var(--text-2); }
+
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-card);
+}
+
+/* "Instead of… you just" */
+.swap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.swap { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+.swap .was {
+  font: 400 12.5px/1.55 var(--font-mono); color: var(--text-3);
+  text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent);
+  overflow-wrap: anywhere;
+}
+.swap .now { font-size: 15.5px; font-weight: 500; }
+.swap .now b {
+  font-weight: 650; color: var(--crab-deep);
+  background: color-mix(in srgb, var(--crab) 13%, transparent);
+  padding: 1px 7px; border-radius: 6px; white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) { .swap .now b { color: var(--crab-hi); } }
+@media (max-width: 900px) { .swap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 580px) { .swap-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ==========================================================================
+   App mock — a faithful rebuild of ui/index.html at the app's own scale.
+   ======================================================================== */
+.mock-stage { position: relative; }
+.mock-stage::before {
+  content: ""; position: absolute; inset: 8% 4% -4%; z-index: -1;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--crab) 30%, transparent), transparent);
+  filter: blur(40px);
+}
+.m-window {
+  font-family: var(--font-app); font-size: 13px; line-height: 1.45; color: var(--text);
+  display: grid; grid-template-columns: 252px minmax(0, 1fr);
+  border-radius: 14px; overflow: hidden;
+  background:
+    radial-gradient(1100px 620px at 108% -12%, color-mix(in srgb, var(--crab) 14%, transparent), transparent 62%),
+    radial-gradient(900px 640px at -12% 112%, rgba(96, 120, 255, 0.08), transparent 60%),
+    var(--bg);
+  box-shadow: var(--shadow-sheet);
+  -webkit-user-select: none; user-select: none;
+  position: relative;
+}
+.m-lights { position: absolute; top: 14px; left: 15px; display: flex; gap: 8px; z-index: 3; }
+.m-lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.15); }
+.m-lights i:nth-child(2) { background: #febc2e; }
+.m-lights i:nth-child(3) { background: #28c840; }
+
+.m-sidebar {
+  display: flex; flex-direction: column;
+  background: var(--bg-sidebar);
+  border-right: 0.5px solid var(--divider);
+  box-shadow: inset -1px 0 0 var(--glass-edge);
+  min-width: 0;
+}
+.m-brand { display: flex; align-items: center; gap: 12px; padding: 40px 16px 14px; }
+.m-brand img { width: 52px; height: 52px; filter: drop-shadow(0 6px 12px rgba(242,107,33,0.45)); }
+.m-brand .b { font-size: 20px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.1; }
+.m-brand .v { font: 11px var(--font-mono); color: var(--text-3); margin-top: 3px; }
+.m-search {
+  margin: 0 12px 8px; height: 26px; border-radius: 6px; background: var(--bg-inset);
+  display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--text-3); font-size: 12.5px;
+}
+.m-search svg { width: 13px; height: 13px; fill: var(--text-3); }
+.m-label { padding: 4px 16px 5px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--text-3); }
+.m-list { list-style: none; padding: 0 8px 8px; flex: 1; }
+.m-row {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 8px 0 10px; border-radius: 8px;
+}
+.m-row.sel {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--crab) 16%, transparent), color-mix(in srgb, var(--crab) 5%, transparent));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 30%, transparent), inset 0 1px 0 var(--glass-edge);
+}
+.m-row.sel::before {
+  content: ""; position: absolute; left: 2px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px;
+  background: var(--crab-gloss); box-shadow: 0 0 8px color-mix(in srgb, var(--crab) 60%, transparent);
+}
+.m-sw { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--text-3); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.15); }
+.m-sw.live { background: var(--green); }
+.m-txt { min-width: 0; flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
+.m-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-row.sel .m-name { font-weight: 600; }
+.m-sub { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-tag {
+  flex: none; font: 600 9.5px var(--font-mono); letter-spacing: 0.03em;
+  padding: 1px 5px; border-radius: 4px; color: var(--text-2); background: var(--bg-inset);
+}
+.m-leds { display: flex; gap: 5px; flex: none; align-items: center; }
+.led {
+  width: 9px; height: 9px; border-radius: 50%; flex: none;
+  background: var(--led, var(--text-3));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--led, var(--text-3)) 22%, transparent);
+}
+.m-leds .led { width: 7px; height: 7px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--led, var(--text-3)) 20%, transparent); }
+.led.green  { --led: var(--green); }
+.led.blue   { --led: var(--blue); }
+.led.red    { --led: var(--red); }
+.led.amber  { --led: var(--orange); }
+.led.yellow { --led: var(--yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 26%, transparent); }
+.m-leds .led.yellow { box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 26%, transparent); }
+.led.unknown { --led: var(--text-3); box-shadow: none; opacity: 0.55; }
+.led.blink { animation: led-blink 1.05s ease-in-out infinite; }
+@keyframes led-blink { 0%,100% { opacity: 1; } 50% { opacity: 0.2; } }
+
+.m-foot { display: flex; gap: 6px; padding: 8px 10px 10px; border-top: 0.5px solid var(--divider); }
+.m-fbtn { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 500; }
+.m-fbtn:first-child { flex: 1; }
+.m-fbtn svg { width: 15px; height: 15px; fill: currentColor; }
+
+.m-main { min-width: 0; display: flex; flex-direction: column; }
+.m-titlebar {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  height: 54px; padding: 0 22px 9px;
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+  border-bottom: 0.5px solid var(--divider);
+}
+.m-titlebar h4 { font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+.m-titlebar p { font-size: 11.5px; color: var(--text-2); }
+.m-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.m-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 12px; font: 500 12.5px var(--font-app); color: var(--text);
+  background: var(--glass-strong); border: 0.5px solid var(--border-strong); border-radius: 8px;
+  box-shadow: var(--shadow-btn); white-space: nowrap; cursor: default;
+}
+.m-btn svg { width: 13px; height: 13px; fill: currentColor; }
+.m-btn.small { height: 23px; padding: 0 10px; font-size: 12px; }
+.m-btn.plain { background: transparent; border-color: transparent; box-shadow: none; color: var(--text); }
+.m-btn.danger { color: var(--red); }
+.m-btn.primary { color: #fff; background: var(--crab-sheen), var(--crab-gloss); border-color: transparent; box-shadow: var(--crab-glow); }
+button.m-btn { cursor: pointer; }
+button.m-btn:hover { background: var(--bg-hover); }
+button.m-btn:active { transform: scale(0.975); }
+.m-split { display: flex; border: 0.5px solid var(--border-strong); border-radius: 8px; background: var(--glass-strong); box-shadow: var(--shadow-btn); }
+.m-split span { display: inline-flex; align-items: center; gap: 5px; height: 25px; padding: 0 11px 0 10px; font-size: 12.5px; font-weight: 500; }
+.m-split span + span { padding: 0 7px; border-left: 0.5px solid var(--border-strong); }
+.m-split svg { width: 13px; height: 13px; fill: currentColor; }
+
+.m-detail { padding: 18px 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.m-card {
+  background: var(--glass); border-radius: 16px; box-shadow: var(--shadow-card);
+  padding: 15px 17px;
+}
+.m-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.m-card-head h5 { font-size: 13px; font-weight: 600; }
+.m-card-sub { font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+.m-status { display: flex; align-items: center; gap: 10px; }
+.m-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent), 0 0 10px color-mix(in srgb, var(--green) 50%, transparent); }
+.m-status-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.m-status-text strong { font-size: 13px; font-weight: 600; }
+.m-status-text span { font-size: 11.5px; color: var(--text-2); }
+.m-ledstrip { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; padding-top: 11px; border-top: 0.5px solid var(--divider); }
+.m-ledstrip > div { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+.m-ledstrip .note { color: var(--text-3); }
+
+.m-tunnels { list-style: none; }
+.m-tunnel { display: flex; align-items: center; gap: 12px; padding: 9px 2px; border-top: 0.5px solid var(--divider); }
+.m-tunnel:first-child { border-top: none; }
+.m-tmain { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.m-tname { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+.m-tname em { font-style: normal; font-size: 11.5px; font-weight: 400; color: var(--text-3); }
+.m-tpath { font: 11px var(--font-mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-tact { display: flex; gap: 6px; flex: none; }
+
+.switch {
+  position: relative; width: 34px; height: 20px; flex: none;
+  background: var(--border-strong); border-radius: 20px; border: 0; padding: 0;
+  transition: background 180ms var(--ease); cursor: pointer;
+}
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  transition: transform 180ms var(--ease);
+}
+.switch[aria-checked="true"] { background: var(--crab-sheen), var(--crab-gloss); box-shadow: 0 0 10px -2px color-mix(in srgb, var(--crab) 60%, transparent); }
+.switch[aria-checked="true"]::after { transform: translateX(14px); }
+
+.m-disc { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.m-disc svg { width: 12px; height: 12px; fill: none; stroke: var(--text-3); stroke-width: 1.8; transform: rotate(90deg); }
+.m-disc h5 { font-size: 13px; font-weight: 600; }
+.m-disc .sum { flex: 1; min-width: 0; font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-badge { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 20px; color: #fff;
+  background: var(--crab-gloss); box-shadow: 0 0 10px color-mix(in srgb, var(--crab) 45%, transparent); white-space: nowrap; }
+.m-seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--bg-inset); margin: 12px 0 6px; }
+.m-seg span { padding: 3px 12px; font-size: 12px; font-weight: 500; border-radius: 6px; color: var(--text-2); }
+.m-seg span.on { background: var(--bg-card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.12), 0 0 0 0.5px var(--border); }
+.m-xrow { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.m-xrow > label { width: 64px; flex: none; text-align: right; font-size: 12px; color: var(--text-2); }
+.m-chip {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px;
+  height: 24px; padding: 0 9px; border-radius: 6px; background: var(--bg-inset);
+  font: 11.5px var(--font-mono); white-space: nowrap; overflow: hidden;
+}
+.m-chip .kind { flex: none; font: 700 9.5px var(--font-ui); letter-spacing: 0.04em; padding: 1px 5px; border-radius: 4px;
+  color: var(--crab-deep); background: color-mix(in srgb, var(--crab) 14%, transparent); }
+.m-share-head { display: flex; align-items: center; gap: 10px; margin: 8px 0 6px 72px; }
+.m-share-head strong { font-size: 12.5px; font-weight: 600; }
+.m-share-head .exp { margin-left: auto; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.m-copy { display: flex; align-items: center; gap: 8px; margin: 4px 0 0 72px; padding: 4px 4px 4px 10px; background: var(--bg-inset); border-radius: 8px; }
+.m-copy.live { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 40%, transparent); }
+.m-copy .lab { flex: none; width: 40px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--text-3); text-transform: uppercase; }
+.m-copy code { flex: 1; min-width: 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-share-act { display: flex; justify-content: flex-end; gap: 6px; margin: 8px 0 0 72px; }
+.m-note { margin: 10px 0 0 72px; font-size: 11.5px; color: var(--text-3); }
+
+@media (max-width: 860px) {
+  .m-window { grid-template-columns: minmax(0, 1fr); }
+  .m-sidebar { border-right: 0; border-bottom: 0.5px solid var(--divider); }
+  .m-brand { padding: 38px 14px 8px; }
+  .m-brand img { width: 40px; height: 40px; }
+  .m-search, .m-foot, .m-list li:nth-child(n+4) { display: none; }
+  .m-share-head, .m-copy, .m-share-act, .m-note { margin-left: 0; }
+  .m-xrow > label { width: auto; text-align: left; }
+}
+@media (max-width: 520px) {
+  .m-titlebar { height: auto; padding: 12px 14px 9px; flex-wrap: wrap; }
+  .m-split { display: none; }
+  .m-detail { padding: 14px 12px 18px; }
+  .m-card { padding: 13px 13px; }
+  .m-tact .m-btn:last-child { display: none; }
+  .m-seg span { padding: 3px 8px; }
+  .m-ledstrip .note { display: none; }
+}
+
+/* Lamp legend under the mock */
+.legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+.legend > div { padding: 14px 16px; }
+.legend h4 { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.legend p { margin-top: 6px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
+.legend .dots { display: flex; gap: 6px; margin-left: auto; }
+@media (max-width: 980px) { .legend { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 620px) {
+  .legend { grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: var(--radius-2xl); overflow: hidden;
+    background: var(--glass); box-shadow: var(--shadow-card); }
+  .legend > div { background: none; box-shadow: none; border-radius: 0; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 14px 18px; }
+  .legend > div + div { border-top: 0.5px solid var(--divider); }
+  .legend p { margin-top: 3px; }
+}
+
+/* ==========================================================================
+   Features
+   ======================================================================== */
+.feat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.feat { padding: 24px 24px 26px; position: relative; overflow: hidden; }
+.feat .ico {
+  width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--crab) 16%, transparent), color-mix(in srgb, var(--crab) 6%, transparent));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 35%, transparent), inset 0 1px 0 var(--glass-edge);
+}
+.feat .ico svg { width: 20px; height: 20px; fill: none; stroke: var(--crab); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.feat h3 { margin-top: 20px; font: 650 19px/1.25 var(--font-display); letter-spacing: -0.025em; }
+.feat p { margin-top: 8px; font-size: 15px; color: var(--text-2); }
+.feat code, .prose code {
+  font-size: 0.86em; padding: 1px 6px; border-radius: 6px; background: var(--bg-inset); color: var(--text);
+  overflow-wrap: anywhere;
+}
+.feat.wide { grid-column: span 2; }
+.feat .snip {
+  margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg-inset);
+  font: 12.5px/1.75 var(--font-mono); color: var(--text-2); overflow-x: auto; white-space: pre;
+}
+.feat .snip b { color: var(--crab); font-weight: 600; }
+@media (max-width: 980px) { .feat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .feat-grid { grid-template-columns: minmax(0, 1fr); }
+  .feat.wide { grid-column: auto; }
+}
+
+/* ==========================================================================
+   Agents — share by link
+   ======================================================================== */
+.agents {
+  position: relative;
+  background:
+    radial-gradient(900px 500px at 85% 10%, color-mix(in srgb, var(--crab) 22%, transparent), transparent 65%),
+    radial-gradient(700px 500px at 0% 100%, color-mix(in srgb, var(--crab-deep) 14%, transparent), transparent 60%);
+  border-top: 0.5px solid var(--divider);
+  border-bottom: 0.5px solid var(--divider);
+}
+.agents-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(28px, 5vw, 64px); align-items: start; }
+.steps { list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 18px; margin-top: 30px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 14px; }
+.steps li::before {
+  content: counter(s); width: 36px; height: 36px; border-radius: 50%;
+  display: grid; place-items: center; font: 650 15px var(--font-display); color: #fff;
+  background: var(--crab-sheen), var(--crab-gloss); box-shadow: var(--crab-glow);
+}
+.steps h4 { font-size: 16.5px; font-weight: 650; margin-top: 6px; }
+.steps p { font-size: 15px; color: var(--text-2); margin-top: 3px; }
+.steps code { font-size: 0.86em; padding: 1px 6px; border-radius: 6px; background: var(--bg-inset); color: var(--text); }
+
+.terminal {
+  border-radius: 16px; overflow: hidden;
+  background: var(--term-bg); color: var(--term-text);
+  box-shadow: 0 40px 90px -30px rgba(0,0,0,0.55), 0 0 0 0.5px rgba(255,255,255,0.08),
+              0 0 0 1px color-mix(in srgb, var(--crab) 25%, transparent),
+              0 20px 60px -20px color-mix(in srgb, var(--crab) 40%, transparent);
+}
+.term-bar { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: #232327; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.term-bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.term-bar i:nth-child(2) { background: #febc2e; }
+.term-bar i:nth-child(3) { background: #28c840; }
+.term-bar span { margin-left: 10px; font: 500 12.5px var(--font-ui); color: #9a9aa3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-body {
+  padding: 18px 20px 20px; font: 12.5px/1.7 var(--font-mono);
+  white-space: pre-wrap; word-break: break-all;
+}
+.term-body .c { color: #8d8d96; }
+.term-body .p { color: #ff9a4d; user-select: none; }
+.term-body .u { color: #ffb27a; }
+.term-body .o { color: #d7d7de; }
+.term-body .k { color: #32d74b; }
+.tok { color: #ffd60a; }
+
+.term-caption { margin-top: 16px; font-size: 14px; color: var(--text-2); }
+
+.sec-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: clamp(40px, 6vw, 64px); }
+.sec { padding: 20px 20px 22px; }
+.sec h4 { display: flex; align-items: center; gap: 10px; font: 650 16px/1.3 var(--font-display); letter-spacing: -0.02em; }
+.sec h4 svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--crab); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sec p { margin-top: 8px; font-size: 14.5px; color: var(--text-2); }
+.sec code { font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--bg-inset); color: var(--text); }
+@media (max-width: 960px) {
+  .agents-grid { grid-template-columns: minmax(0, 1fr); }
+  .sec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .sec-grid { grid-template-columns: minmax(0, 1fr); }
+  .term-body { font-size: 12px; padding: 14px; }
+}
+
+/* ==========================================================================
+   Trust band
+   ======================================================================== */
+.trust { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 40px; list-style: none; }
+.trust li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 16px 0; border-top: 0.5px solid var(--divider); }
+.trust svg { width: 22px; height: 22px; fill: none; stroke: var(--green); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; margin-top: 2px; }
+.trust strong { font-weight: 650; }
+.trust p { color: var(--text-2); font-size: 15px; margin-top: 2px; }
+@media (max-width: 760px) { .trust { grid-template-columns: minmax(0, 1fr); } }
+
+/* ==========================================================================
+   Download
+   ======================================================================== */
+.dl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 1000px; margin: 0 auto; }
+.dl.linux { grid-column: 1 / -1; }
+.dl.linux .dl-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
+.dl.linux .dl-side .dl-btns { flex: 0 1 300px; }
+.dl-headcol { flex: 1 1 360px; min-width: 0; }
+.dl.linux .dl-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dl .dl-note:last-child { margin-top: auto; }
+.ver-pill {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 18px;
+  padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--text-2);
+  background: var(--glass); box-shadow: var(--shadow-card);
+}
+.ver-pill .led { width: 7px; height: 7px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 22%, transparent); }
+.dl { padding: 24px; display: flex; flex-direction: column; gap: 16px; position: relative; }
+.dl.mine { box-shadow: var(--shadow-card), 0 0 0 1.5px color-mix(in srgb, var(--crab) 70%, transparent), 0 20px 50px -24px color-mix(in srgb, var(--crab) 70%, transparent); }
+.dl .yours {
+  position: absolute; top: -11px; right: 18px; display: none;
+  padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: #fff;
+  background: var(--crab-gloss); box-shadow: var(--crab-glow);
+}
+.dl.mine .yours { display: block; }
+.dl-head { display: flex; align-items: center; gap: 12px; }
+.dl-head svg { width: 30px; height: 30px; fill: currentColor; flex: none; }
+.dl-head h3 { font: 650 21px/1.15 var(--font-display); letter-spacing: -0.03em; }
+.dl-head p { font-size: 13px; color: var(--text-3); }
+.dl-btns { display: flex; flex-direction: column; gap: 8px; }
+.dl-btns .btn { width: 100%; justify-content: space-between; white-space: normal; text-align: left; line-height: 1.2; padding-top: 8px; padding-bottom: 8px; }
+.dl-btns .btn small { display: block; font: 400 11.5px var(--font-mono); opacity: 0.8; margin-top: 3px; overflow-wrap: anywhere; }
+.dl-steps { list-style: none; counter-reset: d; display: flex; flex-direction: column; gap: 10px; }
+.dl-steps li { counter-increment: d; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; font-size: 14.5px; color: var(--text-2); }
+.dl-steps li::before {
+  content: counter(d); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 12px var(--font-ui); color: var(--crab-deep); background: color-mix(in srgb, var(--crab) 15%, transparent);
+}
+@media (prefers-color-scheme: dark) { .dl-steps li::before { color: var(--crab-hi); } }
+.dl-steps b { color: var(--text); font-weight: 600; }
+.dl-steps code { font-size: 0.85em; padding: 1px 5px; border-radius: 5px; background: var(--bg-inset); color: var(--text); overflow-wrap: anywhere; }
+.dl-note { font-size: 13px; color: var(--text-3); }
+.dl-note code { font-size: 0.9em; overflow-wrap: anywhere; }
+
+.cmd { border-radius: 12px; background: var(--term-bg); color: var(--term-text); overflow: hidden;
+  box-shadow: 0 0 0 0.5px rgba(255,255,255,0.08), 0 12px 30px -18px rgba(0,0,0,0.5); }
+.cmd-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 8px 6px 14px; background: #232327; border-bottom: 1px solid rgba(255,255,255,0.06);
+  font: 500 12px var(--font-ui); color: #9a9aa3; }
+.cmd pre { padding: 14px 16px; font: 12.5px/1.7 var(--font-mono); white-space: pre; overflow-x: auto; }
+.cmd .p { color: #ff9a4d; user-select: none; }
+.copy-btn {
+  font: 600 12px var(--font-ui); color: #fff; cursor: pointer;
+  padding: 5px 12px; border-radius: 7px; border: 0;
+  background: rgba(255,255,255,0.12);
+}
+.copy-btn:hover { background: rgba(255,255,255,0.2); }
+.copy-btn.done { background: var(--crab-gloss); }
+.dl-alt { font-size: 13.5px; color: var(--text-2); }
+.dl-alt a { color: var(--crab); font-weight: 600; text-decoration: none; }
+.dl-alt a:hover { text-decoration: underline; }
+.dl-foot { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 22px; justify-content: center; font-size: 14px; color: var(--text-2); }
+.dl-foot a { color: var(--text); text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--crab) 60%, transparent); }
+@media (max-width: 860px) { .dl-grid { grid-template-columns: minmax(0, 1fr); max-width: 620px; } .dl.linux .dl-side .dl-btns { flex: 1 1 100%; } }
+
+/* ==========================================================================
+   FAQ + footer
+   ======================================================================== */
+.faq { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.faq details { padding: 0; }
+.faq summary {
+  list-style: none; cursor: pointer; padding: 18px 22px; font-weight: 650; font-size: 16.5px;
+  display: flex; justify-content: space-between; gap: 16px; align-items: center;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after {
+  content: "+"; flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font: 600 18px/1 var(--font-ui); color: var(--crab); background: color-mix(in srgb, var(--crab) 12%, transparent);
+  transition: transform 200ms var(--ease);
+}
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq .ans { padding: 0 22px 20px; color: var(--text-2); font-size: 15.5px; }
+.faq code { font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--bg-inset); color: var(--text); overflow-wrap: anywhere; }
+
+.final { text-align: center; }
+.final img {
+  width: 132px; height: 132px; margin: 0 auto 20px;
+  filter: drop-shadow(0 18px 34px color-mix(in srgb, var(--crab) 55%, transparent));
+}
+.final .cta-row { justify-content: center; }
+
+footer { border-top: 0.5px solid var(--divider); padding: 30px 0 40px; font-size: 14px; color: var(--text-3); }
+.foot { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+.foot .nav-brand img { width: 28px; height: 28px; }
+.foot .wordmark { font-size: 17px; color: var(--text); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.foot a { color: var(--text-2); text-decoration: none; }
+.foot a:hover { color: var(--crab); }
+
+/* Entrance: content rises in as it scrolls into view. */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity 700ms var(--ease), transform 700ms var(--ease); }
+.reveal.in { opacity: 1; transform: none; }
+.no-js .reveal { opacity: 1; transform: none; }
+
+.hero-logo-glow { filter: drop-shadow(0 0 30px color-mix(in srgb, var(--crab) 60%, transparent)); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; transform: none; }
+}
+</style>
+</head>
+<body class="no-js">
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- ─────────────────────────────── nav ─────────────────────────────── -->
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="nav-brand" href="#top" aria-label="easySSH home">
+      <img src="icon.png" alt="" width="38" height="38" />
+      <span class="wordmark">easy<span class="crab-text">SSH</span></span>
+    </a>
+    <ul class="nav-links">
+      <li class="opt"><a href="#features">Features</a></li>
+      <li><a href="#agents">For agents</a></li>
+      <li class="opt"><a href="#faq">FAQ</a></li>
+      <li><a href="#download">Download</a></li>
+      <li><a class="gh-link" href="https://github.com/leondavi/easySSH" aria-label="easySSH on GitHub" title="GitHub">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      </a></li>
+    </ul>
+    <a class="btn btn-primary btn-sm" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ─────────────────────────────── hero ─────────────────────────────── -->
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><span class="pill">Free</span><span><span class="hide-sm">Open source · </span>macOS · Windows · Debian &amp; Ubuntu</span></span>
+      <h1>SSH, minus the <span class="crab-text">fiddly&nbsp;bits.</span></h1>
+      <p class="tagline">Type your password once. Never type it again.</p>
+      <p class="lead">easySSH sets up key login for you, opens a real terminal that's already
+        connected, brings your server's web apps into your browser, and puts tunnels back
+        by itself when your laptop sleeps. All from one friendly window.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary btn-lg" id="hero-dl" href="https://github.com/leondavi/easySSH/releases/latest">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a.9.9 0 0 1 .9.9v8.33l2.71-2.71a.9.9 0 1 1 1.28 1.27l-4.25 4.25a.9.9 0 0 1-1.28 0L5.11 10.3a.9.9 0 1 1 1.28-1.27l2.71 2.71V3.4a.9.9 0 0 1 .9-.9ZM3.5 15.6a.9.9 0 0 1 .9.9v.1h11.2v-.1a.9.9 0 1 1 1.8 0v1a.9.9 0 0 1-.9.9h-13a.9.9 0 0 1-.9-.9v-1a.9.9 0 0 1 .9-.9Z"/></svg>
+          <span id="hero-dl-label">Download easySSH</span>
+        </a>
+        <a class="btn btn-lg" href="#download">Other platforms</a>
+      </div>
+      <p class="cta-meta">
+        <span id="hero-version"></span>
+        <a id="hero-alt" href="#download" hidden></a>
+        <span>MIT licence · Built in Rust</span>
+      </p>
+    </div>
+
+    <!-- The scene: your machine (the crab) tunnelling to servers, and a file
+         travelling by share link to an agent on a remote box. -->
+    <div class="scene" aria-hidden="true">
+      <svg id="scene" viewBox="0 0 600 470" role="img">
+        <defs>
+          <radialGradient id="halo">
+            <stop offset="0" stop-color="#f26b21" stop-opacity="0.50" />
+            <stop offset="0.5" stop-color="#f26b21" stop-opacity="0.14" />
+            <stop offset="1" stop-color="#f26b21" stop-opacity="0" />
+          </radialGradient>
+          <linearGradient id="wire" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#ffa25a" />
+            <stop offset="0.6" stop-color="#f47a2e" />
+            <stop offset="1" stop-color="#e35d17" />
+          </linearGradient>
+          <linearGradient id="gloss" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stop-color="#ffa25a" />
+            <stop offset="0.48" stop-color="#f47a2e" />
+            <stop offset="1" stop-color="#e35d17" />
+          </linearGradient>
+          <filter id="soft-glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="2.6" result="b" />
+            <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+          <filter id="node-shadow" x="-20%" y="-30%" width="140%" height="170%">
+            <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#141428" flood-opacity="0.18" />
+          </filter>
+          <path id="p1" d="M236,205 C300,205 296,80 352,80" />
+          <path id="p2" d="M240,235 C300,235 300,212 352,212" />
+          <path id="p3" d="M236,265 C296,265 292,362 346,362" />
+        </defs>
+
+        <!-- hub -->
+        <circle class="halo" cx="140" cy="235" r="175" />
+        <circle class="orbit" cx="140" cy="235" r="138" />
+        <circle class="orbit o2" cx="140" cy="235" r="162" />
+
+        <!-- wires -->
+        <use href="#p1" class="track" /><use href="#p2" class="track" /><use href="#p3" class="track" />
+        <use href="#p1" class="wire" /><use href="#p2" class="wire" /><use href="#p3" class="wire" />
+        <use href="#p1" class="flow" /><use href="#p2" class="flow" /><use href="#p3" class="flow" />
+
+        <!-- packets: requests out (crab), responses back (blue) -->
+        <circle class="pkt" r="4"><animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#p1" /></animateMotion></circle>
+        <circle class="pkt back" r="3.5"><animateMotion dur="2.4s" begin="1.2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p1" /></animateMotion></circle>
+        <circle class="pkt" r="4"><animateMotion dur="2.9s" begin="0.5s" repeatCount="indefinite"><mpath href="#p2" /></animateMotion></circle>
+        <circle class="pkt back" r="3.5"><animateMotion dur="2.9s" begin="1.9s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p2" /></animateMotion></circle>
+
+        <!-- wire labels -->
+        <g transform="translate(286,122)">
+          <rect class="lbl-pill" x="-36" y="-11" width="72" height="22" rx="11" />
+          <text class="lbl" text-anchor="middle" y="4">tunnels</text>
+        </g>
+        <g transform="translate(290,338)">
+          <rect class="lbl-pill" x="-46" y="-11" width="92" height="22" rx="11" />
+          <text class="lbl lbl-crab" text-anchor="middle" y="4">share link</text>
+        </g>
+
+        <!-- the crab: your computer -->
+        <image class="hero-logo-glow" href="icon.png" x="25" y="120" width="230" height="230" />
+        <text class="you" x="140" y="374" text-anchor="middle">your computer</text>
+
+        <!-- server: web -->
+        <rect class="node" x="352" y="42" width="232" height="76" rx="16" />
+        <text class="node-title" x="372" y="72">web-1</text>
+        <text class="node-sub" x="372" y="96">8080 → localhost:3000</text>
+        <circle class="led-ring-g" cx="530" cy="67" r="6.5" /><circle class="led-g" cx="530" cy="67" r="4" />
+        <circle class="led-ring-b" cx="548" cy="67" r="6.5" /><circle class="led-b" cx="548" cy="67" r="4" />
+        <circle class="led-ring-g" cx="566" cy="67" r="6.5" /><circle class="led-g" cx="566" cy="67" r="4" />
+
+        <!-- server: private network -->
+        <rect class="node" x="352" y="174" width="232" height="76" rx="16" />
+        <text class="node-title" x="372" y="204">db-prod</text>
+        <text class="node-sub" x="372" y="228">5433 → db.internal:5432</text>
+        <circle class="led-ring-g" cx="530" cy="199" r="6.5" /><circle class="led-g" cx="530" cy="199" r="4" />
+        <circle class="led-ring-b" cx="548" cy="199" r="6.5" /><circle class="led-b" cx="548" cy="199" r="4" />
+        <circle class="led-ring-g" cx="566" cy="199" r="6.5" /><circle class="led-g" cx="566" cy="199" r="4" />
+
+        <!-- server: the agent's box -->
+        <g>
+          <rect class="term" x="346" y="292" width="248" height="150" rx="14" filter="url(#node-shadow)" />
+          <path class="term-bar" d="M360 292h220a14 14 0 0 1 14 14v12H346v-12a14 14 0 0 1 14-14Z" />
+          <circle cx="362" cy="305" r="4" fill="#ff5f57" /><circle cx="375" cy="305" r="4" fill="#febc2e" /><circle cx="388" cy="305" r="4" fill="#28c840" />
+          <text class="term-text term-dim" x="402" y="309" style="font-family: var(--font-ui); font-size: 10.5px;">agent@gpu-box</text>
+          <text class="term-text" x="358" y="340"><tspan class="term-crab">$</tspan> curl -fsSL '…/dataset.tar.gz' \</text>
+          <text class="term-text" x="358" y="356">    | tar xzf -</text>
+          <g opacity="0">
+            <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.6;0.64;0.95;1" />
+            <text class="term-text" x="358" y="380"><tspan class="term-crab">$</tspan> ls dataset</text>
+            <text class="term-text term-ok" x="358" y="396">images  labels.csv  train.csv</text>
+            <text class="term-text" x="358" y="420"><tspan class="term-crab">$</tspan></text>
+            <rect class="cursor" x="370" y="411" width="7" height="12" rx="1" />
+          </g>
+        </g>
+
+        <!-- the shared file, travelling to the agent (drawn last, on top) -->
+        <g>
+          <animateMotion dur="6s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.12;0.56;1" calcMode="linear"><mpath href="#p3" /></animateMotion>
+          <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.1;0.54;0.6;1" />
+          <g transform="translate(-10,-13)">
+            <path class="file-body" d="M3 0h10l7 7v16a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3Z" />
+            <path class="file-fold" d="M13 0v4a3 3 0 0 0 3 3h4Z" />
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── the ritual ─────────────────────────── -->
+<section class="section" style="padding-top: 20px;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">The ritual, retired</span>
+      <h2>Every fiddly SSH chore becomes one click.</h2>
+      <p>You don't need to know what any of these commands mean. And if you do, easySSH still
+        speaks plain OpenSSH underneath, so nothing it sets up locks you in.</p>
+    </div>
+    <div class="swap-grid">
+      <div class="swap glass reveal"><span class="was">ssh-keygen + ssh-copy-id + fixing authorized_keys permissions</span><span class="now">Type your password once and click <b>Set Up</b></span></div>
+      <div class="swap glass reveal"><span class="was">ssh -L 8080:localhost:3000 user@host, and remembering ports</span><span class="now">Flip a switch and click <b>Open</b></span></div>
+      <div class="swap glass reveal"><span class="was">editing ~/.ssh/config by hand</span><span class="now">Click <b>Add to Config</b></span></div>
+      <div class="swap glass reveal"><span class="was">ssh-keygen -R host after "REMOTE HOST IDENTIFICATION HAS CHANGED"</span><span class="now">Review the new fingerprint and click <b>Trust New Key</b></span></div>
+      <div class="swap glass reveal"><span class="was">chmod 600 aws-key.pem &amp;&amp; ssh -i … ec2-user@…</span><span class="now"><b>Browse…</b> to the <code>.pem</code> and click <b>Connect</b></span></div>
+      <div class="swap glass reveal"><span class="was">chmod 600 ~/.ssh/that-key after ssh refuses it</span><span class="now">Nothing. easySSH spots it and fixes it.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── the app ─────────────────────────── -->
+<section class="section" id="features" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">At a glance</span>
+      <h2>All your servers. One calm window.</h2>
+      <p>Every connection wears a row of little status lamps, kept up to date quietly in the
+        background, so you can see how every server is doing without clicking into any of them.</p>
+    </div>
+
+    <div class="mock-stage reveal">
+      <div class="m-window" role="img" aria-label="The easySSH window: a sidebar of connections with status lamps, and the selected server's status, web tunnels and a live share link.">
+        <div class="m-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+
+        <aside class="m-sidebar" aria-hidden="true">
+          <div class="m-brand">
+            <img src="icon.png" alt="" />
+            <div><div class="b">easy<span class="crab-text">SSH</span></div><div class="v" id="mock-version">v1.6.6</div></div>
+          </div>
+          <div class="m-search">
+            <svg viewBox="0 0 16 16"><path d="M7 1.5a5.5 5.5 0 1 0 3.34 9.87l3.15 3.14a.75.75 0 1 0 1.06-1.06l-3.14-3.15A5.5 5.5 0 0 0 7 1.5Zm-4 5.5a4 4 0 1 1 8 0 4 4 0 0 1-8 0Z"/></svg>
+            Search
+          </div>
+          <div class="m-label">Connections</div>
+          <ul class="m-list">
+            <li class="m-row sel"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">web-1</span><span class="m-sub">deploy@web-1.example.com</span></span>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span><span class="led green"></span><span class="led yellow"></span></span></li>
+            <li class="m-row"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">gpu-box</span><span class="m-sub">agent@203.0.113.24</span></span>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw" style="background:#8e6cf0"></span><span class="m-txt"><span class="m-name">db-prod</span><span class="m-sub">admin@db.example.com</span></span>
+              <span class="m-tag">cfg</span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw" style="background:#2fb6c8"></span><span class="m-txt"><span class="m-name">aws-ec2</span><span class="m-sub">ec2-user@ec2-198-51-100-7.compute.amazonaws.com</span></span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw"></span><span class="m-txt"><span class="m-name">pi-home</span><span class="m-sub">pi@192.168.1.40</span></span>
+              <span class="m-tag">cfg</span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led red"></span><span class="led unknown"></span></span></li>
+          </ul>
+          <div class="m-foot">
+            <span class="m-fbtn"><svg viewBox="0 0 16 16"><path d="M8 2.75a.75.75 0 0 1 .75.75v3.75h3.75a.75.75 0 0 1 0 1.5H8.75v3.75a.75.75 0 0 1-1.5 0V8.75H3.5a.75.75 0 0 1 0-1.5h3.75V3.5A.75.75 0 0 1 8 2.75Z"/></svg>New Connection</span>
+            <span class="m-fbtn" title="Known hosts"><svg viewBox="0 0 16 16"><path d="M8 1 2 3.5v4.2c0 3.4 2.5 6.3 6 7.3 3.5-1 6-3.9 6-7.3V3.5L8 1Zm0 1.7 4.5 1.9v3.1c0 2.6-1.9 4.9-4.5 5.8-2.6-.9-4.5-3.2-4.5-5.8V4.6L8 2.7Zm2.6 2.7L7.3 8.7 5.9 7.3a.75.75 0 1 0-1.06 1.06l1.94 1.94a.75.75 0 0 0 1.06 0l3.83-3.82a.75.75 0 0 0-1.06-1.06Z"/></svg></span>
+            <span class="m-fbtn" title="SSH keys"><svg viewBox="0 0 16 16"><path d="M10.5 1a4.5 4.5 0 0 0-4.3 5.830L1.3 11.7a1 1 0 0 0-.3.71V14a1 1 0 0 0 1 1h2.09a1 1 0 0 0 .7-.29l.71-.71V13h1.2a.8.8 0 0 0 .8-.8V11h1.2a.8.8 0 0 0 .57-.24l.9-.9A4.5 4.5 0 1 0 10.5 1Zm1.25 4.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg></span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-titlebar">
+            <div><h4>web-1</h4><p>deploy@web-1.example.com</p></div>
+            <div class="m-actions" aria-hidden="true">
+              <span class="m-split"><span><svg viewBox="0 0 16 16"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>Terminal</span><span><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span></span>
+              <span class="m-btn plain">Disconnect</span>
+            </div>
+          </div>
+
+          <div class="m-detail">
+            <div class="m-card">
+              <div class="m-status">
+                <span class="m-dot"></span>
+                <div class="m-status-text"><strong>Connected</strong><span>deploy@web-1.example.com</span></div>
+                <span class="m-btn plain small">Edit</span>
+              </div>
+              <div class="m-ledstrip">
+                <div><span class="led green"></span>Connected</div>
+                <div><span class="led blue"></span>Reachable</div>
+                <div><span class="led green"></span>Key login works <span class="note">· in use now</span></div>
+                <div><span class="led green"></span>2 of 2 tunnels active</div>
+                <div><span class="led yellow"></span>Tunnel restored 1 time</div>
+              </div>
+            </div>
+
+            <div class="m-card">
+              <div class="m-card-head"><h5>Web tunnels</h5>
+                <div class="m-tact"><span class="m-btn plain small">Check Now</span><span class="m-btn plain small">Add Tunnel</span></div></div>
+              <ul class="m-tunnels">
+                <li class="m-tunnel">
+                  <button class="switch" role="switch" aria-checked="true" aria-label="Dashboard tunnel"></button>
+                  <div class="m-tmain"><span class="m-tname">Dashboard <span class="led yellow"></span><em>restored 1 time</em></span>
+                    <span class="m-tpath">127.0.0.1:8080 → localhost:3000 · 1 connection</span></div>
+                  <div class="m-tact"><span class="m-btn plain small">Open</span><span class="m-btn plain small">Edit</span></div>
+                </li>
+                <li class="m-tunnel">
+                  <button class="switch" role="switch" aria-checked="true" aria-label="Grafana tunnel"></button>
+                  <div class="m-tmain"><span class="m-tname">Grafana <span class="led green"></span></span>
+                    <span class="m-tpath">127.0.0.1:8081 → 10.0.0.9:3000 · 0 connections</span></div>
+                  <div class="m-tact"><span class="m-btn plain small">Open</span><span class="m-btn plain small">Edit</span></div>
+                </li>
+              </ul>
+            </div>
+
+            <div class="m-card">
+              <div class="m-disc"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg><h5>Files</h5><span class="sum">Sharing dataset</span><span class="m-badge">Link live</span></div>
+              <div class="m-seg"><span>Send</span><span>Fetch</span><span class="on">Share by Link</span></div>
+              <div class="m-xrow"><label>Share</label><span class="m-chip"><span class="kind">FOLDER</span>~/Projects/dataset</span></div>
+              <div class="m-share-head"><span class="switch" role="presentation" aria-checked="true"></span><strong>Link on</strong><span class="exp" id="mock-expiry">New link in 14:59</span></div>
+              <div class="m-copy live"><span class="lab">URL</span><code>http://127.0.0.1:41817/<span class="tok-m">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset</code><button class="m-btn small" data-copy-mock="url">Copy</button></div>
+              <div class="m-copy"><span class="lab">Fetch</span><code>curl -fsSL 'http://127.0.0.1:41817/<span class="tok-m">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz' | tar xzf -</code><button class="m-btn small" data-copy-mock="cmd">Copy</button></div>
+              <div class="m-share-act"><button class="m-btn plain small" id="mock-new-link">New Link</button><span class="m-btn plain small danger">Stop Sharing</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="glass reveal"><h4>Session <span class="dots"><span class="led green"></span><span class="led amber"></span></span></h4><p>Green while connected. Amber while a dropped connection is being rebuilt.</p></div>
+      <div class="glass reveal"><h4>Reachable <span class="dots"><span class="led blue"></span><span class="led red"></span></span></h4><p>Blue when the server's SSH port answers, red when it doesn't.</p></div>
+      <div class="glass reveal"><h4>Key login <span class="dots"><span class="led green"></span><span class="led red"></span></span></h4><p>Green when it logs in without a password. Red if the key was refused.</p></div>
+      <div class="glass reveal"><h4>Tunnels <span class="dots"><span class="led green"></span><span class="led red blink"></span></span></h4><p>Green when at least one is up. Red when all are down, blinking on an error.</p></div>
+      <div class="glass reveal"><h4>Restore <span class="dots"><span class="led green"></span><span class="led yellow"></span><span class="led red"></span></span></h4><p>Never dropped, dropped and put back, or couldn't be put back.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── features ─────────────────────────── -->
+<section class="section" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">What it does for you</span>
+      <h2>The boring parts of SSH, handled.</h2>
+    </div>
+    <div class="feat-grid">
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M17 6l2.5 2.5M14.5 8.5 16.5 10.5"/></svg></div>
+        <h3>Passwordless login, verified</h3>
+        <p>Enter your password once. easySSH creates an Ed25519 key if you need one, adds it to
+          <code>authorized_keys</code>, fixes permissions and the SELinux label, then <strong>logs in
+          again with the key to prove it worked</strong>. Already have a key that gets in? It notices
+          and skips the whole step.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+        <h3>Tunnels that come back</h3>
+        <p>Laptops sleep, Wi-Fi changes, VPNs drop. Every 20 seconds easySSH checks each
+          connection can really carry traffic, and when it can't, reconnects and brings your
+          tunnels back <strong>on the same ports</strong>. You just reload the page.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div>
+        <h3>A real terminal, already in</h3>
+        <p>Opens iTerm or Terminal.app, Windows Terminal, or your usual terminal on
+          Debian/Ubuntu, already logged in. Your shell, your colours, your scrollback, your
+          tmux. easySSH never sits in the middle of your session.</p>
+      </article>
+      <article class="feat glass reveal wide">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h11M4 17h11"/><path d="m13 4 4 3-4 3M13 14l4 3-4 3"/><circle cx="20" cy="7" r="1.2"/><circle cx="20" cy="17" r="1.2"/></svg></div>
+        <h3>Your server's web apps, in your browser</h3>
+        <p>Add a tunnel, flip it on, click <strong>Open</strong>. The address is looked up
+          <em>on the server</em>, so you can reach services that only listen there, or machines your
+          laptop has no route to at all. Mark one auto-start and it comes up as soon as you connect.</p>
+        <div class="snip">127.0.0.1:<b>8080</b>   →   localhost:3000     the server's own web app
+127.0.0.1:<b>8081</b>   →   10.0.0.9:8443      a machine on its private network
+127.0.0.1:<b>5433</b>   →   db.internal:5432   anything the server can look up</div>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M12 10v6M9.5 13.5 12 16l2.5-2.5"/></svg></div>
+        <h3>Files and folders, both ways</h3>
+        <p>Send to the server or fetch back, with a progress bar. Folders travel as one
+          compressed stream, so ten thousand small files move as one transfer, permissions and
+          timestamps included. The server only needs <code>tar</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
+        <h3>Your <code>~/.ssh/config</code>, respected</h3>
+        <p>Every host in it is in the sidebar the moment you open the app, and edits show up
+          live. easySSH never rewrites your file: it only adds one <code>Include ez_config</code>
+          line, so everything you save also works as plain <code>ssh &lt;name&gt;</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M16 16l2-2M18 18l2-2"/></svg></div>
+        <h3>Keys, sorted</h3>
+        <p>Generate Ed25519 or RSA, or browse to any key: OpenSSH, an AWS <code>.pem</code> or
+          PuTTY's <code>.ppk</code>. Picked the <code>.pub</code>? It finds the private half.
+          Permissions too open? It tightens them. You shouldn't ever need <code>chmod</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3>known_hosts, painless</h3>
+        <p>A friendly editor shows every entry, its fingerprint and which connections rely on it.
+          When a host key changes, <strong>Review…</strong> puts old and new side by side and
+          <strong>Trust New Key</strong> fixes <code>ssh</code> in your terminal too.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M7 17a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 8.5a3.5 3.5 0 0 1-.5 6.97"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></div>
+        <h3>AWS EC2 in one step</h3>
+        <p>Browse to the <code>.pem</code> AWS gave you. easySSH copies it into <code>.ssh</code>
+          with the right permissions and makes the public key. Type an EC2 address and it switches
+          to key login and fills in <code>ec2-user</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M11 16h8"/></svg></div>
+        <h3>Run a quick command</h3>
+        <p>A one-off command without leaving the app, with its output, errors and exit status
+          shown right there. No terminal needed for a quick <code>df -h</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"/><path d="M9 13h6M12 10v6"/></svg></div>
+        <h3>Every <code>.ssh</code> folder it finds</h3>
+        <p>The picker lists each <code>.ssh</code> folder on your machine, with how many keys and
+          hosts it holds, including the usual Windows spots. Hide config hosts if you'd rather see
+          only easySSH's own.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── agents ─────────────────────────── -->
+<section class="section agents" id="agents">
+  <div class="wrap">
+    <div class="agents-grid">
+      <div class="reveal">
+        <span class="kicker">Built with agents in mind</span>
+        <h2>Hand a file to the agent on your server. In one click.</h2>
+        <p style="margin-top:16px; font-size: clamp(16px,1.5vw,18.5px); color: var(--text-2);">
+          Your AI agent, build script or notebook runs on a remote box, and it needs something
+          that's on your laptop. <strong style="color:var(--text)">Share by Link</strong> gives it a
+          URL that works <em>on that server</em>. No scp, no credentials on the box, no ports opened
+          on your network. The agent just runs <code style="font-size:.86em;padding:1px 6px;border-radius:6px;background:var(--bg-inset)">curl</code>.</p>
+        <ol class="steps">
+          <li><div><h4>Pick it</h4><p>On a connected server, open <strong>Files → Share by Link</strong> and choose a file or a whole folder.</p></div></li>
+          <li><div><h4>easySSH serves it through your SSH session</h4><p>The server listens on its own <code>127.0.0.1</code> and sends each request back down the connection you already have, the same mechanism as <code>ssh -R</code>.</p></div></li>
+          <li><div><h4>Hand over the link</h4><p>Copy the URL, or the ready-made <code>curl</code> command, and give it to your agent. A folder comes as a file list, or whole as <code>&lt;name&gt;.tar.gz</code>.</p></div></li>
+        </ol>
+      </div>
+
+      <div class="reveal">
+        <div class="terminal">
+          <div class="term-bar"><i></i><i></i><i></i><span>agent@gpu-box: ~ (on the server)</span></div>
+<div class="term-body"><span class="c"># the whole folder, unpacked</span>
+<span class="p">$ </span><span class="u">curl -fsSL 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz' | tar xzf -</span>
+
+<span class="c"># or list it, fetch what you need</span>
+<span class="p">$ </span><span class="u">curl -fsSL 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset'</span>
+<span class="o"># dataset — published by easySSH
+# Whole folder: /<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz
+# Each file below is fetchable at /<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset/&lt;path&gt;
+labels.csv
+train.csv
+images/0001.png</span>
+<span class="p">$ </span><span class="u">curl -fsSL -o train.csv 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset/train.csv'</span>
+<span class="p">$ </span><span class="k">▍</span></div>
+        </div>
+        <p class="term-caption">The commands as easySSH shows them, ready to paste. Sharing a single file? You get
+          <code style="font-size:.9em">curl -fsSL -o report.pdf '…/report.pdf'</code>. Any HTTP client works: <code style="font-size:.9em">wget</code>, Python, your agent's fetch tool.</p>
+      </div>
+    </div>
+
+    <div class="sec-grid">
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/></svg>Nothing opens on your machine</h4>
+        <p>Nothing listens on your computer or your network. The connection is the outbound SSH
+          session you already have, so it works from behind home routers and office firewalls.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Server-local only</h4>
+        <p>The server listens on <code>127.0.0.1</code>, never <code>0.0.0.0</code>. Only programs
+          on that server can reach it, and only with the link.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>The link changes every 15 minutes</h4>
+        <p>Each URL carries a random 128-bit token that expires on its own. easySSH always shows the
+          current one with a countdown, and <strong>New Link</strong> replaces it instantly.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M9 13h6"/></svg>Only what you shared</h4>
+        <p>Requests can't climb out of a shared folder, symbolic links included. A wrong or expired
+          token gets a plain 404 that doesn't reveal whether anything is shared.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Easy to switch off</h4>
+        <p>One share per connection. The switch turns the link off without forgetting your
+          choice, <strong>Stop Sharing</strong> ends it, and so does disconnecting.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>Survives reconnects</h4>
+        <p>If the connection drops and easySSH rebuilds it, the share comes back too, on the same
+          address whenever the server allows.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── credentials ─────────────────────────── -->
+<section class="section">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Careful by default</span>
+      <h2>How easySSH looks after your credentials.</h2>
+    </div>
+    <ul class="trust reveal">
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Passwords never touch the disk.</strong><p>Kept in memory only while needed, for a key install or to reconnect an open connection, and gone the moment you disconnect.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Server identities are checked.</strong><p>If a host key changes, easySSH refuses to connect and asks you. Only you can say yes.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Nothing behind your back.</strong><p>Background checks and reconnects only log in to servers already in your <code style="font-size:.86em">known_hosts</code>.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Gentle on your servers.</strong><p>Background key checks offer at most five keys and back off after a refusal, up to an hour, so it never looks like an attack to fail2ban.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>The real <code style="font-size:.86em">ssh</code> runs your terminal.</strong><p>easySSH hands your terminal an ssh command and steps aside.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Plain OpenSSH, no lock-in.</strong><p>Connections live in <code style="font-size:.86em">~/.ssh/ez_config</code>, readable only by you, in the same format as your own config.</p></div></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ─────────────────────────── download ─────────────────────────── -->
+<section class="section" id="download" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Get easySSH</span>
+      <h2>Install it in a minute.</h2>
+      <p>Free and open source, for macOS, Windows and Debian/Ubuntu.</p>
+      <span class="ver-pill" id="dl-version-pill" hidden><span class="led green"></span><span id="dl-version"></span></span>
+    </div>
+
+    <div class="dl-grid">
+      <!-- macOS -->
+      <article class="dl glass reveal" data-os="mac">
+        <span class="yours">Your computer</span>
+        <div class="dl-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.37 12.7c-.02-2.13 1.74-3.15 1.82-3.2-1-1.45-2.54-1.65-3.08-1.67-1.31-.13-2.56.77-3.22.77-.67 0-1.69-.75-2.78-.73-1.43.02-2.75.83-3.48 2.11-1.49 2.58-.38 6.39 1.07 8.48.71 1.02 1.55 2.17 2.65 2.13 1.07-.04 1.47-.69 2.76-.69 1.28 0 1.65.69 2.77.67 1.15-.02 1.87-1.04 2.57-2.07.81-1.18 1.14-2.33 1.16-2.39-.03-.01-2.22-.85-2.24-3.41ZM14.27 6.44c.59-.71.98-1.7.87-2.69-.85.03-1.88.57-2.48 1.28-.55.63-1.03 1.64-.9 2.61.95.07 1.92-.48 2.51-1.2Z"/></svg>
+          <div><h3>macOS</h3><p>Apple Silicon and Intel</p></div>
+        </div>
+        <div class="dl-btns">
+          <a class="btn btn-primary" data-asset="mac-arm" href="https://github.com/leondavi/easySSH/releases/latest"><span>Apple Silicon<small data-name="mac-arm">easySSH_…_aarch64.dmg</small></span><span aria-hidden="true">↓</span></a>
+          <a class="btn" data-asset="mac-intel" href="https://github.com/leondavi/easySSH/releases/latest"><span>Intel Mac<small data-name="mac-intel">easySSH_…_x64.dmg</small></span><span aria-hidden="true">↓</span></a>
+        </div>
+        <ol class="dl-steps">
+          <li><span>Open the <b>.dmg</b> and drag <b>easySSH</b> into <b>Applications</b>.</span></li>
+          <li><span>The first time, macOS asks you to confirm: open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. On older macOS, right-click the app and choose <b>Open</b>.</span></li>
+        </ol>
+        <p class="dl-note">Only needed once: easySSH isn't signed with a paid Apple certificate. Not sure which chip? Apple menu → About This Mac.</p>
+      </article>
+
+      <!-- Windows -->
+      <article class="dl glass reveal" data-os="win">
+        <span class="yours">Your computer</span>
+        <div class="dl-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.1 10.4 4v7.1H3V5.1Zm8.3-1.2L21 2.5v8.6h-9.7V3.9ZM3 12.9h7.4V20L3 18.9v-6Zm8.3 0H21v8.6l-9.7-1.4v-7.2Z"/></svg>
+          <div><h3>Windows</h3><p>64-bit (x64)</p></div>
+        </div>
+        <div class="dl-btns">
+          <a class="btn btn-primary" data-asset="win-exe" href="https://github.com/leondavi/easySSH/releases/latest"><span>Installer (.exe)<small data-name="win-exe">easySSH_…_x64-setup.exe</small></span><span aria-hidden="true">↓</span></a>
+          <a class="btn" data-asset="win-msi" href="https://github.com/leondavi/easySSH/releases/latest"><span>MSI package<small data-name="win-msi">easySSH_…_x64_en-US.msi</small></span><span aria-hidden="true">↓</span></a>
+        </div>
+        <ol class="dl-steps">
+          <li><span>Run the <b>-setup.exe</b> you downloaded.</span></li>
+          <li><span>Follow the installer, then start <b>easySSH</b> from the Start menu.</span></li>
+        </ol>
+        <p class="dl-note">Prefer the <code>.msi</code> for managed or scripted installs.</p>
+      </article>
+
+      <!-- Debian / Ubuntu -->
+      <article class="dl linux glass reveal" data-os="linux">
+        <span class="yours">Your computer</span>
+        <div class="dl-side">
+          <div class="dl-headcol"><div class="dl-head">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 1 0 0 19.6 9.8 9.8 0 0 0 0-19.6Zm5.6 6.3a1.55 1.55 0 1 1 0 .01v-.01ZM5.1 13.6a1.55 1.55 0 1 1 0-3.1 1.55 1.55 0 0 1 0 3.1Zm9.2 5.6a1.55 1.55 0 1 1 1.55-1.55 1.55 1.55 0 0 1-1.55 1.55Zm-2.3-2.1a5.1 5.1 0 0 1-4.13-2.1l.98-.6a4 4 0 0 0 6.06.73l.9.73a5.1 5.1 0 0 1-3.81 1.24Zm-3.15-8.2-.98-.6a5.1 5.1 0 0 1 7.94-.86l-.9.73a4 4 0 0 0-6.06.73Zm7.55 4.2a4 4 0 0 0-.23-1.35l1.1-.3a5.1 5.1 0 0 1 0 3.3l-1.1-.3a4 4 0 0 0 .23-1.35Z"/></svg>
+            <div><h3>Debian &amp; Ubuntu</h3><p>Ubuntu 22.04 / Debian 12 or newer, 64-bit</p></div>
+          </div>
+          <p class="dl-note" style="margin-top:12px">Install from the easySSH APT repository, and new versions arrive with your usual <code>sudo apt upgrade</code>.</p></div>
+          <div class="dl-btns">
+            <a class="btn" data-asset="deb" href="https://github.com/leondavi/easySSH/releases/latest"><span>Or download the .deb<small data-name="deb">easySSH_…_amd64.deb</small></span><span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+        <div class="dl-main">
+          <ol class="dl-steps"><li><span>Add the easySSH repository, once:</span></li></ol>
+          <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="apt-add">Copy</button></div><pre id="apt-add"><span class="p">$ </span>curl -fsSL https://leondavi.github.io/easySSH/key.gpg \
+  | sudo gpg --dearmor -o /usr/share/keyrings/easyssh.gpg
+<span class="p">$ </span>echo "deb [signed-by=/usr/share/keyrings/easyssh.gpg] https://leondavi.github.io/easySSH stable main" \
+  | sudo tee /etc/apt/sources.list.d/easyssh.list</pre></div>
+          <ol class="dl-steps" style="counter-reset: d 1;"><li><span>Install it:</span></li></ol>
+          <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="apt-install">Copy</button></div><pre id="apt-install"><span class="p">$ </span>sudo apt update
+<span class="p">$ </span>sudo apt install easy-ssh</pre></div>
+        </div>
+      </article>
+    </div>
+
+    <p class="dl-foot">
+      <a href="https://github.com/leondavi/easySSH/releases">All releases &amp; changelog</a>
+      <a href="https://github.com/leondavi/easySSH#building-from-source">Build it yourself</a>
+      <a href="https://github.com/leondavi/easySSH">Source on GitHub</a>
+    </p>
+  </div>
+</section>
+
+<!-- ─────────────────────────── FAQ ─────────────────────────── -->
+<section class="section" id="faq" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Questions people ask</span>
+      <h2>Good questions.</h2>
+    </div>
+    <div class="faq">
+      <details class="glass reveal"><summary>Do I need to know how SSH works to use this?</summary>
+        <div class="ans">Not at all. If you have a server address, a user name and a password, easySSH handles the rest. If you <em>are</em> an SSH expert, everything it creates is plain OpenSSH config and keys, so your usual tools keep working.</div></details>
+      <details class="glass reveal"><summary>Will it mess with my existing ~/.ssh/config?</summary>
+        <div class="ans">No. It reads your config and only ever adds one <code>Include ez_config</code> line at the top. Everything easySSH writes goes into its own <code>ez_config</code> file beside it.</div></details>
+      <details class="glass reveal"><summary>How do I give an AI agent on my server a file from my laptop?</summary>
+        <div class="ans">Connect, open <strong>Files → Share by Link</strong>, and pick the file or folder. Copy the URL (or the ready-made <code>curl</code> command) and hand it to the agent. It fetches the file straight from your laptop through the SSH connection. The link expires after 15 minutes, and easySSH always shows the current one.</div></details>
+      <details class="glass reveal"><summary>My web page stopped loading after my laptop slept.</summary>
+        <div class="ans">Usually you don't need to do anything. easySSH notices within about 20 seconds and rebuilds the tunnel, and the tunnel's lamp turns yellow to show it happened. Reload the page. In a hurry? Click <strong>Check Now</strong> on the Web tunnels card.</div></details>
+      <details class="glass reveal"><summary>Does it work with a passphrase-protected key?</summary>
+        <div class="ans">Yes. easySSH asks for the passphrase when you connect. Background checks skip such keys, because they can't type a passphrase for you.</div></details>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── final CTA ─────────────────────────── -->
+<section class="section final">
+  <div class="wrap reveal">
+    <img src="icon.png" alt="The easySSH crab, holding a terminal" width="132" height="132" />
+    <div class="section-head center" style="margin-bottom: 0;">
+      <h2>Happy connecting.</h2>
+      <p>Your password, once. Then just your servers.</p>
+    </div>
+    <div class="cta-row">
+      <a class="btn btn-primary btn-lg" id="final-dl" href="#download">Download easySSH</a>
+      <a class="btn btn-lg" href="https://github.com/leondavi/easySSH">Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="nav-brand" href="#top"><img src="icon.png" alt="" width="28" height="28" /><span class="wordmark">easy<span class="crab-text">SSH</span></span></a>
+    <span>MIT licence · Built in Rust with <a href="https://tauri.app">Tauri&nbsp;2</a> and <a href="https://github.com/warp-tech/russh">russh</a></span>
+    <nav>
+      <a href="https://github.com/leondavi/easySSH">GitHub</a>
+      <a href="https://github.com/leondavi/easySSH/releases">Releases</a>
+      <a href="https://github.com/leondavi/easySSH/issues">Report an issue</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  document.body.classList.remove("no-js");
+  const REPO = "leondavi/easySSH";
+  const LATEST = `https://github.com/${REPO}/releases/latest`;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+  /* ── hero scene: honour reduced motion by freezing on a calm frame ── */
+  const scene = document.getElementById("scene");
+  function applyMotion() {
+    if (!scene || !scene.pauseAnimations) return;
+    if (reduce.matches) { scene.pauseAnimations(); try { scene.setCurrentTime(4.5); } catch {} }
+    else scene.unpauseAnimations();
+  }
+  applyMotion();
+  reduce.addEventListener?.("change", applyMotion);
+
+  /* ── reveal on scroll ── */
+  const els = document.querySelectorAll(".reveal");
+  if (reduce.matches || !("IntersectionObserver" in window)) {
+    els.forEach((e) => e.classList.add("in"));
+  } else {
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+    els.forEach((e) => io.observe(e));
+  }
+
+  /* ── copy buttons ── */
+  async function copyText(text, btn) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = Object.assign(document.createElement("textarea"), { value: text });
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    const was = btn.textContent;
+    btn.textContent = "Copied"; btn.classList.add("done");
+    setTimeout(() => { btn.textContent = was; btn.classList.remove("done"); }, 1400);
+  }
+  // Prompts ("$ ") are display-only; strip them so the paste runs as-is.
+  document.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", () => {
+    const text = document.getElementById(btn.dataset.copy).textContent.replace(/^\$ /gm, "");
+    copyText(text, btn);
+  }));
+
+  /* ── the mock's share link: live countdown, and New Link rotates the token ── */
+  let token = "9f3c2a7be41d06c58a1f77e2d9b0c4a1";
+  let expires = Date.now() + 15 * 60 * 1000;
+  const expiryEl = document.getElementById("mock-expiry");
+  function freshToken() {
+    const b = new Uint8Array(16); crypto.getRandomValues(b);
+    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  function rotate() {
+    token = freshToken();
+    expires = Date.now() + 15 * 60 * 1000;
+    document.querySelectorAll(".tok-m").forEach((e) => (e.textContent = token));
+    tick();
+  }
+  function tick() {
+    let left = Math.max(0, Math.round((expires - Date.now()) / 1000));
+    if (!left) { rotate(); return; }
+    expiryEl.textContent = `New link in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  }
+  tick(); setInterval(tick, 1000);
+  document.getElementById("mock-new-link").addEventListener("click", rotate);
+  document.querySelectorAll("[data-copy-mock]").forEach((btn) => btn.addEventListener("click", () => {
+    const url = `http://127.0.0.1:41817/${token}/dataset`;
+    copyText(btn.dataset.copyMock === "url" ? url : `curl -fsSL '${url}.tar.gz' | tar xzf -`, btn);
+  }));
+  document.querySelectorAll(".m-tunnel .switch").forEach((sw) => sw.addEventListener("click", () => {
+    sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
+  }));
+
+  /* ── platform detection ── */
+  async function detect() {
+    const ua = navigator.userAgent;
+    const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+    if (/iPhone|iPad|iPod|Android/i.test(ua)) return { os: "mobile" };
+    if (/Win/i.test(plat) || /Windows/i.test(ua)) return { os: "win" };
+    if (/Mac/i.test(plat) || /Macintosh/i.test(ua)) {
+      // Chromium tells us the architecture outright; elsewhere, the GPU name is
+      // the best hint. Apple Silicon is the default: it's every Mac since 2020.
+      let arch = "arm";
+      try {
+        if (navigator.userAgentData?.getHighEntropyValues) {
+          const v = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+          if (v.architecture) arch = v.architecture === "arm" ? "arm" : "x86";
+        } else {
+          const gl = document.createElement("canvas").getContext("webgl");
+          const ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
+          const r = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+          if (/Intel|AMD|Radeon|NVIDIA/i.test(r)) arch = "x86";
+        }
+      } catch {}
+      return { os: "mac", arch };
+    }
+    if (/Linux|X11|CrOS/i.test(plat + ua)) return { os: "linux" };
+    return { os: "unknown" };
+  }
+
+  /* ── latest release: real file links, with the releases page as fallback ── */
+  const SUFFIX = {
+    "mac-arm": "_aarch64.dmg",
+    "mac-intel": "_x64.dmg",
+    "win-exe": "_x64-setup.exe",
+    "win-msi": "_x64_en-US.msi",
+    "deb": "_amd64.deb",
+  };
+  const assets = {};   // key -> { url, name }
+
+  async function loadRelease() {
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 6000);
+      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`,
+        { headers: { Accept: "application/vnd.github+json" }, signal: ctl.signal });
+      clearTimeout(t);
+      if (!res.ok) throw new Error(res.status);
+      const rel = await res.json();
+      for (const [key, suf] of Object.entries(SUFFIX)) {
+        const a = (rel.assets || []).find((x) => x.name.endsWith(suf));
+        if (a) assets[key] = { url: a.browser_download_url, name: a.name };
+      }
+      return rel.tag_name || null;
+    } catch { return null; }
+  }
+
+  function wireAssets(tag) {
+    document.querySelectorAll("[data-asset]").forEach((a) => {
+      const hit = assets[a.dataset.asset];
+      a.href = hit ? hit.url : LATEST;
+    });
+    document.querySelectorAll("[data-name]").forEach((s) => {
+      const hit = assets[s.dataset.name];
+      if (hit) s.textContent = hit.name;
+      else if (s.textContent.includes("…") && tag) s.textContent = s.textContent.replace("…", tag.replace(/^v/, ""));
+    });
+    if (tag) {
+      document.getElementById("hero-version").textContent = `Latest: ${tag}`;
+      document.getElementById("dl-version").textContent = `Latest release: ${tag}`;
+      document.getElementById("dl-version-pill").hidden = false;
+      document.getElementById("mock-version").textContent = tag;
+    }
+  }
+
+  function wireHero(p) {
+    const btn = document.getElementById("hero-dl");
+    const label = document.getElementById("hero-dl-label");
+    const alt = document.getElementById("hero-alt");
+    const pick = (key) => (assets[key] ? assets[key].url : LATEST);
+    let mine = null;
+    if (p.os === "mac") {
+      mine = "mac";
+      const arm = p.arch !== "x86";
+      label.textContent = `Download for macOS (${arm ? "Apple Silicon" : "Intel"})`;
+      btn.href = pick(arm ? "mac-arm" : "mac-intel");
+      alt.textContent = arm ? "Intel Mac?" : "Apple Silicon Mac?";
+      alt.href = pick(arm ? "mac-intel" : "mac-arm");
+      alt.hidden = false;
+    } else if (p.os === "win") {
+      mine = "win";
+      label.textContent = "Download for Windows";
+      btn.href = pick("win-exe");
+    } else if (p.os === "linux") {
+      mine = "linux";
+      label.textContent = "Download for Debian / Ubuntu";
+      btn.href = pick("deb");
+      alt.textContent = "or install with apt";
+      alt.href = "#download";
+      alt.hidden = false;
+    } else {
+      label.textContent = "Download easySSH";
+      btn.href = "#download";
+    }
+    if (mine) {
+      document.querySelector(`.dl[data-os="${mine}"]`)?.classList.add("mine");
+      const card = document.querySelector(`.dl[data-os="${mine}"]`);
+      if (card && matchMedia("(max-width: 1000px)").matches) card.parentNode.prepend(card);
+    }
+  }
+
+  Promise.all([detect(), loadRelease()]).then(([p, tag]) => {
+    wireAssets(tag);
+    wireHero(p);
+  });
+})();
+</script>
+</body>
+</html>
