@@ -786,6 +786,8 @@ footer { border-top: 0.5px solid var(--divider); padding: 30px 0 40px; font-size
 .foot nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .foot a { color: var(--text-2); text-decoration: none; }
 .foot a:hover { color: var(--crab); }
+.legal { margin-top: 18px; font-size: 12.5px; line-height: 1.55; color: var(--text-3); }
+.legal a { color: var(--text-2); }
 
 /* Entrance: content rises in as it scrolls into view. */
 .reveal { opacity: 0; transform: translateY(18px); transition: opacity 700ms var(--ease), transform 700ms var(--ease); }
@@ -1366,6 +1368,8 @@ images/0001.png</span>
         <div class="ans">Usually you don't need to do anything. easySSH notices within about 20 seconds and rebuilds the tunnel, and the tunnel's lamp turns yellow to show it happened. Reload the page. In a hurry? Click <strong>Check Now</strong> on the Web tunnels card.</div></details>
       <details class="glass reveal"><summary>Does it work with a passphrase-protected key?</summary>
         <div class="ans">Yes. easySSH asks for the passphrase when you connect. Background checks skip such keys, because they can't type a passphrase for you.</div></details>
+      <details class="glass reveal"><summary>Is it really free? Who is responsible if something goes wrong?</summary>
+        <div class="ans">Yes, it's free. easySSH is open source under the <a href="https://github.com/leondavi/easySSH/blob/master/LICENSE">MIT licence</a>: anyone can download, use, change and share it at no cost. It comes <strong>as is, without any warranty</strong>, and its authors and maintainers accept no liability for any damage, data loss or other problem that comes from using it. Please keep backups and check what it does on servers that matter.</div></details>
     </div>
   </div>
 </section>
@@ -1397,6 +1401,7 @@ images/0001.png</span>
       <a href="https://github.com/leondavi/easySSH/issues">Report an issue</a>
     </nav>
   </div>
+  <p class="wrap legal">easySSH is free, open-source software, released under the <a href="https://github.com/leondavi/easySSH/blob/master/LICENSE">MIT licence</a>. It is provided &ldquo;as is&rdquo;, without warranty of any kind, and its authors and maintainers are not liable for any claim, damage or other liability arising from its use.</p>
 </footer>
 
 <script>
