@@ -655,6 +655,12 @@ async fn reattach_publication<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
         .get_mut(profile_id)
         .and_then(|l| l.publication.as_mut())
     {
+        // On a new port the old URL must die with the old port: once sshd
+        // lets go of it, another user on the server could listen there and
+        // collect the token from anyone still using the old link.
+        if port.is_some_and(|new| new != previous) {
+            p.shared.rotate();
+        }
         p.remote_port = port;
     }
     drop(inner);

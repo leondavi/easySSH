@@ -188,9 +188,10 @@ impl Publication {
         };
         let fetch_command = match (&url, &archive_url) {
             // A folder is most useful fetched whole and unpacked in one go.
-            (_, Some(a)) => Some(format!("curl -fsSL '{a}' | tar xzf -")),
+            (_, Some(a)) => Some(format!("{} | tar xzf -", curl_reading(a))),
             (Some(u), None) => Some(format!(
-                "curl -fsSL -o {} '{u}'",
+                "{} -o {}",
+                curl_reading(u),
                 crate::transfer::sh_quote(&self.shared.name)
             )),
             _ => None,
@@ -532,6 +533,18 @@ async fn send_archive<S: AsyncWrite + Unpin>(
 
 // ------------------------------------------------------------------ helpers
 
+/// A curl command that fetches `url` without the URL, and so the token,
+/// appearing on curl's command line. Any user on the server can read another
+/// process's arguments (`ps`, `/proc/<pid>/cmdline`), and the command would
+/// sit in shell history too. `printf` is a shell builtin, so it runs no
+/// process of its own, and `curl -K -` reads the URL from its input.
+fn curl_reading(url: &str) -> String {
+    format!(
+        "printf 'url = \"%s\"\\n' {} | curl -fsSL -K -",
+        crate::transfer::sh_quote(url)
+    )
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -725,6 +738,43 @@ mod tests {
         assert!(read_head(&mut server).await.is_err());
         assert!(started.elapsed() <= HEAD_DEADLINE + Duration::from_secs(1));
         writer.abort();
+    }
+
+    /// Found in review: the token was in curl's argv, readable by any user
+    /// on the server. It must reach curl only through its input.
+    #[test]
+    fn the_fetch_command_keeps_the_token_off_curls_command_line() {
+        let cmd = curl_reading("http://127.0.0.1:4100/abc123/notes.md");
+        let (feed, curl) = cmd.split_once(" | ").unwrap();
+        assert!(feed.starts_with("printf "), "{cmd}");
+        assert!(feed.contains("abc123"));
+        assert!(!curl.contains("abc123"), "{cmd}");
+        assert_eq!(curl, "curl -fsSL -K -");
+    }
+
+    /// The command really works: run it through sh with a fake curl that
+    /// prints what it read and the arguments it was given.
+    #[cfg(unix)]
+    #[test]
+    fn the_fetch_command_hands_curl_the_url_on_its_input() {
+        let dir = scratch("curlfeed");
+        let fake = dir.join("curl");
+        std::fs::write(&fake, "#!/bin/sh\necho \"args: $*\"\ncat\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cmd = curl_reading("http://127.0.0.1:4100/tok/it's here.md");
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&cmd)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("args: -fsSL -K -"), "{text}");
+        assert!(
+            text.contains("url = \"http://127.0.0.1:4100/tok/it's here.md\""),
+            "{text}"
+        );
     }
 
     #[tokio::test]
