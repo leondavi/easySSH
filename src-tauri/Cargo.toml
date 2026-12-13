@@ -38,6 +38,11 @@ russh = { version = "0.66", default-features = false, features = [
 ssh-key = { version = "=0.7.0-rc.13", default-features = false, features = ["std", "alloc", "ed25519", "rsa", "rand_core", "encryption"] }
 rand = { version = "0.10", features = ["sys_rng", "thread_rng"] }
 anyhow = "1"
+# HashKnownHosts entries are HMAC-SHA1 of the host name (hostpin.rs). The
+# same versions russh already builds with `hash-sha1`.
+hmac = "0.13"
+sha1 = "0.11"
+data-encoding = "2"
 thiserror = "2"
 dirs = "6"
 uuid = { version = "1", features = ["v4", "serde"] }

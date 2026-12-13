@@ -1182,13 +1182,16 @@ name = "easyssh"
 version = "1.6.8"
 dependencies = [
  "anyhow",
+ "data-encoding",
  "dirs",
  "flate2",
+ "hmac",
  "log",
  "rand",
  "russh",
  "serde",
  "serde_json",
+ "sha1",
  "ssh-key",
  "tar",
  "tauri",

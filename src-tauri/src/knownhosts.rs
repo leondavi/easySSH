@@ -199,12 +199,15 @@ pub fn remove(dir: &Path, refs: &[KnownHostRef]) -> Result<usize> {
     Ok(targets.len())
 }
 
-/// The entries that pin a different key, of the same type, for `host:port` —
-/// the ones a server with a changed key trips over.
+/// The entries that pin a different key for `host:port`, the ones a server
+/// with a changed key trips over and that trusting its new key replaces.
 ///
-/// Hashed entries cannot be read back, so they are matched by the key they
-/// carry against the keys recorded for this host. Revoked and CA lines are
-/// left alone: they are deliberate, not a stale record.
+/// Keys of the presented type are the stale ones. When the host is pinned
+/// only under other types (it moved from ed25519 to RSA, say), those are
+/// what it is replacing. Lines are found by exact or hashed name
+/// (`hostpin::exact_pins`), so a hashed line for some other host that happens
+/// to carry the same key is left alone, as are wildcard, revoked and CA
+/// lines.
 pub fn conflicting(
     dir: &Path,
     host: &str,
@@ -212,26 +215,25 @@ pub fn conflicting(
     presented: &PublicKey,
 ) -> Result<Vec<KnownHost>> {
     let path = path_for(dir);
-    let recorded = russh::keys::known_hosts::known_host_keys_path(host, port, &path)
-        .with_context(|| format!("reading {}", path.display()))?;
-    let stale: std::collections::HashSet<String> = recorded
-        .iter()
-        .filter(|(_, key)| key.algorithm() == presented.algorithm() && key != presented)
-        .map(|(_, key)| key.fingerprint(Default::default()).to_string())
-        .collect();
-    if stale.is_empty() {
+    if !path.is_file() {
         return Ok(Vec::new());
     }
-
-    let name = if port == 22 {
-        host.to_string()
-    } else {
-        format!("{host}:{port}")
-    };
+    let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let pins: Vec<(usize, PublicKey)> = crate::hostpin::exact_pins(&text, host, port)
+        .into_iter()
+        .filter(|(_, key)| key.key_data() != presented.key_data())
+        .collect();
+    let same_type = pins
+        .iter()
+        .any(|(_, k)| k.algorithm() == presented.algorithm());
+    let stale: std::collections::HashSet<usize> = pins
+        .iter()
+        .filter(|(_, k)| !same_type || k.algorithm() == presented.algorithm())
+        .map(|(line, _)| *line)
+        .collect();
     Ok(list(dir, &[])?
         .into_iter()
-        .filter(|e| e.parsed && e.marker.is_none() && stale.contains(&e.fingerprint))
-        .filter(|e| e.hashed || e.hosts.iter().any(|h| h.eq_ignore_ascii_case(&name)))
+        .filter(|e| e.parsed && stale.contains(&e.line))
         .collect())
 }
 
@@ -249,7 +251,8 @@ pub fn replace(dir: &Path, host: &str, port: u16, presented: &PublicKey) -> Resu
     let removed = remove(dir, &stale)?;
 
     let path = path_for(dir);
-    let known = russh::keys::check_known_hosts_path(host, port, presented, &path).unwrap_or(false);
+    let known = crate::hostpin::pin_for(&path, host, port, presented)
+        .is_ok_and(|pin| pin == crate::hostpin::Pin::Matches);
     if !known {
         russh::keys::known_hosts::learn_known_hosts_path(host, port, presented, &path)
             .with_context(|| format!("recording the new key in {}", path.display()))?;

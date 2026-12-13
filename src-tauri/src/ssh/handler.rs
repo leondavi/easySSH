@@ -8,6 +8,7 @@ use anyhow::Result;
 use russh::client::{self};
 
 use super::HostKeyPolicy;
+use crate::hostpin::Pin;
 
 /// Host key policy. easySSH uses trust-on-first-use against `~/.ssh/known_hosts`:
 /// an unknown host is accepted and recorded, but a host whose key *changed*
@@ -90,17 +91,36 @@ impl client::Handler for Client {
             *slot = Some(fp);
         }
 
-        match russh::keys::check_known_hosts_path(
-            &self.host,
-            self.port,
-            server_public_key,
-            &self.known_hosts,
-        ) {
-            // Known and matching.
-            Ok(true) => Ok(true),
-            // Not in known_hosts at all.
-            Ok(false) if self.policy == HostKeyPolicy::RequireKnown => Ok(false),
-            Ok(false) => {
+        // `hostpin` reads known_hosts the way OpenSSH does: patterns,
+        // hashed names, markers, and a pin of another key type counting as a
+        // changed key rather than an unknown host (see its module notes).
+        match crate::hostpin::pin_for(&self.known_hosts, &self.host, self.port, server_public_key) {
+            Ok(Pin::Matches) => Ok(true),
+            Ok(Pin::Revoked) => {
+                log::error!(
+                    "{}:{} presented a key listed as @revoked in known_hosts; refusing it",
+                    self.host,
+                    self.port
+                );
+                Ok(false)
+            }
+            // The host is known under a different key. Refuse: this is the
+            // case worth being loud about. Remember what it presented so the
+            // user can review it and, if the change was legitimate, trust it.
+            Ok(Pin::Differs) => {
+                log::error!(
+                    "host key for {}:{} does not match known_hosts",
+                    self.host,
+                    self.port
+                );
+                if let Ok(mut slot) = self.changed.lock() {
+                    *slot = Some(server_public_key.clone());
+                }
+                Ok(false)
+            }
+            // Never seen. Background checks never trust a new host.
+            Ok(Pin::Unpinned) if self.policy == HostKeyPolicy::RequireKnown => Ok(false),
+            Ok(Pin::Unpinned) => {
                 // Trust on first use and remember it.
                 self.first_contact.store(true, Ordering::Relaxed);
                 if let Err(e) = russh::keys::known_hosts::learn_known_hosts_path(
@@ -113,23 +133,10 @@ impl client::Handler for Client {
                 }
                 Ok(true)
             }
-            // The host is known under a different key. Refuse: this is the case
-            // worth being loud about. Remember what it presented so the user can
-            // review it and, if the change was legitimate, trust it.
-            Err(russh::keys::Error::KeyChanged { line }) => {
-                log::error!(
-                    "host key for {}:{} does not match known_hosts line {line}",
-                    self.host,
-                    self.port
-                );
-                if let Ok(mut slot) = self.changed.lock() {
-                    *slot = Some(server_public_key.clone());
-                }
-                Ok(false)
-            }
             Err(e) => {
                 log::error!(
-                    "host key check failed for {}:{} — {e}",
+                    "could not read {} for {}:{} — {e}",
+                    self.known_hosts.display(),
                     self.host,
                     self.port
                 );

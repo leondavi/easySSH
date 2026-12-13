@@ -10,6 +10,8 @@
 mod compat_tests;
 mod handler;
 mod health;
+#[cfg(test)]
+mod hostkey_tests;
 mod remote;
 #[cfg(test)]
 mod stalled_login_tests;
