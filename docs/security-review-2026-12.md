@@ -86,6 +86,34 @@ No job writes to the repository.
 
 **Now:** the workflow grants `contents: read` only.
 
+## Second pass
+
+A second, independent review of the tree above. Each finding was checked
+against the code, and each fix has a test that fails without it.
+
+| # | Finding | Severity | Fix |
+|---|---------|----------|-----|
+| F1 | `./.zshrc` and `/.profile` entries slipped past the one-item archive check: they were not counted, yet `tar` wrote them | high | `transfer::entry_path` normalises entries as `tar` does and refuses absolute or `..` paths |
+| F2 | A host pinned under one key type that presents another read as unknown and was trusted on first use; wildcard and negated patterns and `@revoked` lines were ignored; names compared case-sensitively | high | `hostpin.rs` reads known_hosts as OpenSSH does and makes the trust decision; russh only records new keys |
+| F3 | Received files kept setuid bits and world-writable modes | medium | only `0o777` kept, group/other write dropped |
+| F4 | Temporary archives were 0644 in the shared `/tmp` | medium | `transfer::create_private`: 0600, never reusing an existing path |
+| F5 | The publish token sat in curl's argv on the server, and survived a port change after a rebuild | low/medium | URL fed to `curl -K -` by the `printf` builtin; token rotated on a new port |
+| F6 | Each archive request repacked the whole folder, HEAD included; 30 s per read let a client trickle a request | medium (efficiency) | HEAD answered without packing; two packs at most; one 30 s deadline for the whole request head |
+| F7 | russh's defaults accepted every channel a server opened unasked | low | all refused (`ssh/handler.rs`) |
+| F8 | Accepting a changed key could delete another host's hashed pin that shared the key | low | hashed lines matched by HMAC, and only exact or hashed lines are replaced |
+| F9 | Only `save_profile` checked values written to `ez_config`; a connection could shadow the user's own `Host` | low | `ezconfig::save` refuses unsafe values itself; new aliases avoid the user's own |
+| F10 | `open_url` prefix check passed `http://127.0.0.1:1@evil.example/` | low | URL parsed: http(s), host 127.0.0.1, a port, no user info |
+
+Checking F2 against russh also turned up a regression from the 0.66
+upgrade: with `default-features = false`, passphrase-protected keys, hashed
+known_hosts entries, ECDSA host keys, Diffie-Hellman and ML-KEM key exchange
+and AES-CTR/GCM had all been compiled out. `Cargo.toml` now enables what
+0.63 built in; `ssh/compat_tests.rs` guards it.
+
+Still open from this pass: a fetch has no size limit (a hostile server can
+fill the disk on a fetch the user started), and published folders are packed
+afresh per download rather than cached.
+
 ## Checked and found sound
 
 - **XSS:** UI strings are set with `textContent` or the `h()` helper; the
