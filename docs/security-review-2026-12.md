@@ -1,4 +1,4 @@
-# Security review, December 2026 (release 1.6.8)
+# Security review, December 2026 (release 1.6.9)
 
 A review of the Rust backend, the UI and the Tauri configuration. Each
 finding was checked against the code before anything was changed. This note
@@ -145,7 +145,7 @@ afresh per download rather than cached.
   only a warning is logged, and that host stays "first contact" on every
   connect. OpenSSH behaves the same way.
 - **Key discovery offers up to 5 local keys** to a host, the way `ssh` does
-  without `IdentitiesOnly`. Release 1.6.8 cuts how often this happens: a key
+  without `IdentitiesOnly`. Release 1.6.9 cuts how often this happens: a key
   that works is re-tested after 6 h instead of every 5 minutes. Restricting it
   to configured keys would lose the "this server already trusts a key here"
   feature.

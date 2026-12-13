@@ -1,4 +1,4 @@
-# Sidebar groups, sorting, multi-select and copy (1.6.8)
+# Sidebar groups, sorting, multi-select and copy (1.6.9)
 
 What was asked for, how it was built, and how it was checked.
 
@@ -68,7 +68,7 @@ every release reads. The sidebar layout is one extra entry whose alias is
   - **Covered:** every feature above, light/dark screenshots, and no script
     errors over the run.
 
-## Bug review before 1.6.9
+## Bug review before release
 
 An independent review of this work found six issues. Each was checked
 against the code, and each fix has a test that fails without it.

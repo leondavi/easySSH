@@ -3,7 +3,7 @@
 [Issue #1](https://github.com/leondavi/easySSH/issues/1) reported easySSH holding
 two CPU cores at 100% for 33 hours. This note records what caused it, how it
 was confirmed, what changed, and the smaller efficiency fixes that went in
-beside it (release 1.6.8).
+beside it (release 1.6.9; 1.6.8 was never published).
 
 ## Root cause
 
