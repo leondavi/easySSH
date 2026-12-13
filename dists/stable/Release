@@ -1,0 +1,20 @@
+Architectures: amd64 
+Codename: stable
+Components: main
+Date: Sun, 13 Dec 2026 17:00:37 +0000
+Description: easySSH packages
+Label: easySSH
+Origin: easySSH
+Suite: stable
+MD5Sum:
+ 24a831837f299e45569d7d55ccb7b2a4             3970 main/binary-amd64/Packages
+ 5066994a60898e224ad0b543aa6a375f             1313 main/binary-amd64/Packages.gz
+SHA1:
+ b200fd046dbbb05222ddf7814148a013f02f9f7a             3970 main/binary-amd64/Packages
+ c564aeb862eb16598918d10d9140c80ed9b803ea             1313 main/binary-amd64/Packages.gz
+SHA256:
+ a02808680739dd337391415fc38362abd189255a34b4117728e26df19c2ae5bb             3970 main/binary-amd64/Packages
+ 03efc1b2bc5e9fde6b85f21c4c8d85684bea3019ee8c84c0a7647909765a6562             1313 main/binary-amd64/Packages.gz
+SHA512:
+ 41a08c7f7e162a0423733c500b037a4de9f60803b31fc32d8f10b5244966d720ca8696800a56a48f084f51243f8b4327299e4a155c310fc5692a638d3146bcc4             3970 main/binary-amd64/Packages
+ 577a113addfcdab88a0c51705455f753c0711ef3b8651220c8e52f099cc5b276a1fc8172bb3e571efe5ff2dc0bce0dd57d5f13969ca7a2919e3945d4beaeadc3             1313 main/binary-amd64/Packages.gz

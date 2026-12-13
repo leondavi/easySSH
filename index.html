@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>easySSH — SSH, minus the fiddly bits</title>
+<meta name="description" content="easySSH is a free, open-source SSH connection manager for macOS, Windows and Debian/Ubuntu. Type your password once: it sets up key login, opens a connected terminal, keeps tunnels alive through sleep and Wi-Fi changes, and shares files with agents on your server by link." />
+<meta name="theme-color" content="#f26b21" />
+<meta property="og:title" content="easySSH — SSH, minus the fiddly bits" />
+<meta property="og:description" content="Type your password once. Never type it again. Key login, a connected terminal, self-healing tunnels and share-by-link for agents on your servers." />
+<meta property="og:image" content="icon.png" />
+<link rel="icon" type="image/png" href="icon.png" />
+<link rel="apple-touch-icon" href="icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+<style>
+/* Hero-scene rules that paint with this page's SVG gradients and filters by
+   url(#id). Kept inline so the fragment resolves against this document; the
+   rest of the styles are in styles.css. Nothing later in styles.css targets
+   these selectors, so their place in the cascade is unchanged. */
+.scene .halo { fill: url(#halo); transform-box: fill-box; transform-origin: center; animation: breathe 5.5s ease-in-out infinite; }
+.scene .wire { fill: none; stroke: url(#wire); stroke-width: 2.4; stroke-linecap: round; filter: url(#soft-glow); }
+.scene .pkt { fill: var(--crab-hi); filter: url(#soft-glow); }
+.scene .node { fill: var(--node-bg); stroke: var(--glass-line); stroke-width: 1; filter: url(#node-shadow); }
+.scene .file-body { fill: url(#gloss); }
+</style>
+</head>
+<body class="no-js">
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- ─────────────────────────────── nav ─────────────────────────────── -->
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="nav-brand" href="#top" aria-label="easySSH home">
+      <img src="icon.png" alt="" width="38" height="38" />
+      <span class="wordmark">easy<span class="crab-text">SSH</span></span>
+    </a>
+    <ul class="nav-links">
+      <li class="opt"><a href="#features">Features</a></li>
+      <li><a href="#agents">For agents</a></li>
+      <li class="opt"><a href="#faq">FAQ</a></li>
+      <li><a href="#download">Download</a></li>
+      <li><a class="gh-link" href="https://github.com/leondavi/easySSH" aria-label="easySSH on GitHub" title="GitHub">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      </a></li>
+    </ul>
+    <a class="btn btn-primary btn-sm" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ─────────────────────────────── hero ─────────────────────────────── -->
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><span class="pill">Free</span><span><span class="hide-sm">Open source · </span>macOS · Windows · Debian &amp; Ubuntu</span></span>
+      <h1>SSH, minus the <span class="crab-text">fiddly&nbsp;bits.</span></h1>
+      <p class="tagline">Type your password once. Never type it again.</p>
+      <p class="lead">easySSH sets up key login for you, opens a real terminal that's already
+        connected, brings your server's web apps into your browser, and puts tunnels back
+        by itself when your laptop sleeps. All from one friendly window.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary btn-lg" id="hero-dl" href="https://github.com/leondavi/easySSH/releases/latest">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a.9.9 0 0 1 .9.9v8.33l2.71-2.71a.9.9 0 1 1 1.28 1.27l-4.25 4.25a.9.9 0 0 1-1.28 0L5.11 10.3a.9.9 0 1 1 1.28-1.27l2.71 2.71V3.4a.9.9 0 0 1 .9-.9ZM3.5 15.6a.9.9 0 0 1 .9.9v.1h11.2v-.1a.9.9 0 1 1 1.8 0v1a.9.9 0 0 1-.9.9h-13a.9.9 0 0 1-.9-.9v-1a.9.9 0 0 1 .9-.9Z"/></svg>
+          <span id="hero-dl-label">Download easySSH</span>
+        </a>
+        <a class="btn btn-lg" href="#download">Other platforms</a>
+      </div>
+      <p class="cta-meta">
+        <span id="hero-version"></span>
+        <span id="hero-downloads"></span>
+        <a id="hero-alt" href="#download" hidden></a>
+        <span>MIT licence · Built in Rust</span>
+      </p>
+    </div>
+
+    <!-- The scene: your machine (the crab) tunnelling to servers, and a file
+         travelling by share link to an agent on a remote box. -->
+    <div class="scene" aria-hidden="true">
+      <svg id="scene" viewBox="0 0 600 470" role="img">
+        <defs>
+          <radialGradient id="halo">
+            <stop offset="0" stop-color="#f26b21" stop-opacity="0.50" />
+            <stop offset="0.5" stop-color="#f26b21" stop-opacity="0.14" />
+            <stop offset="1" stop-color="#f26b21" stop-opacity="0" />
+          </radialGradient>
+          <linearGradient id="wire" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#ffa25a" />
+            <stop offset="0.6" stop-color="#f47a2e" />
+            <stop offset="1" stop-color="#e35d17" />
+          </linearGradient>
+          <linearGradient id="gloss" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stop-color="#ffa25a" />
+            <stop offset="0.48" stop-color="#f47a2e" />
+            <stop offset="1" stop-color="#e35d17" />
+          </linearGradient>
+          <filter id="soft-glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="2.6" result="b" />
+            <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+          <filter id="node-shadow" x="-20%" y="-30%" width="140%" height="170%">
+            <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#141428" flood-opacity="0.18" />
+          </filter>
+          <path id="p1" d="M236,205 C300,205 296,80 352,80" />
+          <path id="p2" d="M240,235 C300,235 300,212 352,212" />
+          <path id="p3" d="M236,265 C296,265 292,362 346,362" />
+        </defs>
+
+        <!-- hub -->
+        <circle class="halo" cx="140" cy="235" r="175" />
+        <circle class="orbit" cx="140" cy="235" r="138" />
+        <circle class="orbit o2" cx="140" cy="235" r="162" />
+
+        <!-- wires -->
+        <use href="#p1" class="track" /><use href="#p2" class="track" /><use href="#p3" class="track" />
+        <use href="#p1" class="wire" /><use href="#p2" class="wire" /><use href="#p3" class="wire" />
+        <use href="#p1" class="flow" /><use href="#p2" class="flow" /><use href="#p3" class="flow" />
+
+        <!-- packets: requests out (crab), responses back (blue) -->
+        <circle class="pkt" r="4"><animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#p1" /></animateMotion></circle>
+        <circle class="pkt back" r="3.5"><animateMotion dur="2.4s" begin="1.2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p1" /></animateMotion></circle>
+        <circle class="pkt" r="4"><animateMotion dur="2.9s" begin="0.5s" repeatCount="indefinite"><mpath href="#p2" /></animateMotion></circle>
+        <circle class="pkt back" r="3.5"><animateMotion dur="2.9s" begin="1.9s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p2" /></animateMotion></circle>
+
+        <!-- wire labels -->
+        <g transform="translate(286,122)">
+          <rect class="lbl-pill" x="-36" y="-11" width="72" height="22" rx="11" />
+          <text class="lbl" text-anchor="middle" y="4">tunnels</text>
+        </g>
+        <g transform="translate(290,338)">
+          <rect class="lbl-pill" x="-46" y="-11" width="92" height="22" rx="11" />
+          <text class="lbl lbl-crab" text-anchor="middle" y="4">share link</text>
+        </g>
+
+        <!-- the crab: your computer -->
+        <image class="hero-logo-glow" href="icon.png" x="25" y="120" width="230" height="230" />
+        <text class="you" x="140" y="374" text-anchor="middle">your computer</text>
+
+        <!-- server: web -->
+        <rect class="node" x="352" y="42" width="232" height="76" rx="16" />
+        <text class="node-title" x="372" y="72">web-1</text>
+        <text class="node-sub" x="372" y="96">8080 → localhost:3000</text>
+        <circle class="led-ring-g" cx="530" cy="67" r="6.5" /><circle class="led-g" cx="530" cy="67" r="4" />
+        <circle class="led-ring-b" cx="548" cy="67" r="6.5" /><circle class="led-b" cx="548" cy="67" r="4" />
+        <circle class="led-ring-g" cx="566" cy="67" r="6.5" /><circle class="led-g" cx="566" cy="67" r="4" />
+
+        <!-- server: private network -->
+        <rect class="node" x="352" y="174" width="232" height="76" rx="16" />
+        <text class="node-title" x="372" y="204">db-prod</text>
+        <text class="node-sub" x="372" y="228">5433 → db.internal:5432</text>
+        <circle class="led-ring-g" cx="530" cy="199" r="6.5" /><circle class="led-g" cx="530" cy="199" r="4" />
+        <circle class="led-ring-b" cx="548" cy="199" r="6.5" /><circle class="led-b" cx="548" cy="199" r="4" />
+        <circle class="led-ring-g" cx="566" cy="199" r="6.5" /><circle class="led-g" cx="566" cy="199" r="4" />
+
+        <!-- server: the agent's box -->
+        <g>
+          <rect class="term" x="346" y="292" width="248" height="150" rx="14" filter="url(#node-shadow)" />
+          <path class="term-bar" d="M360 292h220a14 14 0 0 1 14 14v12H346v-12a14 14 0 0 1 14-14Z" />
+          <circle cx="362" cy="305" r="4" fill="#ff5f57" /><circle cx="375" cy="305" r="4" fill="#febc2e" /><circle cx="388" cy="305" r="4" fill="#28c840" />
+          <text class="term-text term-dim" x="402" y="309" style="font-family: var(--font-ui); font-size: 10.5px;">agent@gpu-box</text>
+          <text class="term-text" x="358" y="340"><tspan class="term-crab">$</tspan> curl -fsSL '…/dataset.tar.gz' \</text>
+          <text class="term-text" x="358" y="356">    | tar xzf -</text>
+          <g opacity="0">
+            <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.6;0.64;0.95;1" />
+            <text class="term-text" x="358" y="380"><tspan class="term-crab">$</tspan> ls dataset</text>
+            <text class="term-text term-ok" x="358" y="396">images  labels.csv  train.csv</text>
+            <text class="term-text" x="358" y="420"><tspan class="term-crab">$</tspan></text>
+            <rect class="cursor" x="370" y="411" width="7" height="12" rx="1" />
+          </g>
+        </g>
+
+        <!-- the shared file, travelling to the agent (drawn last, on top) -->
+        <g>
+          <animateMotion dur="6s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.12;0.56;1" calcMode="linear"><mpath href="#p3" /></animateMotion>
+          <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.1;0.54;0.6;1" />
+          <g transform="translate(-10,-13)">
+            <path class="file-body" d="M3 0h10l7 7v16a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3Z" />
+            <path class="file-fold" d="M13 0v4a3 3 0 0 0 3 3h4Z" />
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── the ritual ─────────────────────────── -->
+<section class="section" style="padding-top: 20px;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">The ritual, retired</span>
+      <h2>Every fiddly SSH chore becomes one click.</h2>
+      <p>You don't need to know what any of these commands mean. And if you do, easySSH still
+        speaks plain OpenSSH underneath, so nothing it sets up locks you in.</p>
+    </div>
+    <div class="swap-grid">
+      <div class="swap glass reveal"><span class="was">ssh-keygen + ssh-copy-id + fixing authorized_keys permissions</span><span class="now">Type your password once and click <b>Set Up</b></span></div>
+      <div class="swap glass reveal"><span class="was">ssh -L 8080:localhost:3000 user@host, and remembering ports</span><span class="now">Flip a switch and click <b>Open</b></span></div>
+      <div class="swap glass reveal"><span class="was">editing ~/.ssh/config by hand</span><span class="now">Click <b>Add to Config</b></span></div>
+      <div class="swap glass reveal"><span class="was">ssh-keygen -R host after "REMOTE HOST IDENTIFICATION HAS CHANGED"</span><span class="now">Review the new fingerprint and click <b>Trust New Key</b></span></div>
+      <div class="swap glass reveal"><span class="was">chmod 600 aws-key.pem &amp;&amp; ssh -i … ec2-user@…</span><span class="now"><b>Browse…</b> to the <code>.pem</code> and click <b>Connect</b></span></div>
+      <div class="swap glass reveal"><span class="was">chmod 600 ~/.ssh/that-key after ssh refuses it</span><span class="now">Nothing. easySSH spots it and fixes it.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── the app ─────────────────────────── -->
+<section class="section" id="features" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">At a glance</span>
+      <h2>All your servers. One calm window.</h2>
+      <p>Every connection wears a row of little status lamps, kept up to date quietly in the
+        background, so you can see how every server is doing without clicking into any of them.</p>
+    </div>
+
+    <div class="mock-stage reveal">
+      <div class="m-window" role="img" aria-label="The easySSH window: a sidebar of connections with status lamps, and the selected server's status, web tunnels and a live share link.">
+        <div class="m-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+
+        <aside class="m-sidebar" aria-hidden="true">
+          <div class="m-brand">
+            <img src="icon.png" alt="" />
+            <div><div class="b">easy<span class="crab-text">SSH</span></div><div class="v" id="mock-version">v1.6.9</div></div>
+          </div>
+          <div class="m-search">
+            <svg viewBox="0 0 16 16"><path d="M7 1.5a5.5 5.5 0 1 0 3.34 9.87l3.15 3.14a.75.75 0 1 0 1.06-1.06l-3.14-3.15A5.5 5.5 0 0 0 7 1.5Zm-4 5.5a4 4 0 1 1 8 0 4 4 0 0 1-8 0Z"/></svg>
+            Search
+          </div>
+          <div class="m-label">Connections</div>
+          <ul class="m-list">
+            <li class="m-row sel"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">web-1</span><span class="m-sub">deploy@web-1.example.com</span></span>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span><span class="led green"></span><span class="led yellow"></span></span></li>
+            <li class="m-row"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">gpu-box</span><span class="m-sub">agent@203.0.113.24</span></span>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw" style="background:#8e6cf0"></span><span class="m-txt"><span class="m-name">db-prod</span><span class="m-sub">admin@db.example.com</span></span>
+              <span class="m-tag">cfg</span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw" style="background:#2fb6c8"></span><span class="m-txt"><span class="m-name">aws-ec2</span><span class="m-sub">ec2-user@ec2-198-51-100-7.compute.amazonaws.com</span></span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
+            <li class="m-row"><span class="m-sw"></span><span class="m-txt"><span class="m-name">pi-home</span><span class="m-sub">pi@192.168.1.40</span></span>
+              <span class="m-tag">cfg</span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led red"></span><span class="led unknown"></span></span></li>
+          </ul>
+          <div class="m-foot">
+            <span class="m-fbtn"><svg viewBox="0 0 16 16"><path d="M8 2.75a.75.75 0 0 1 .75.75v3.75h3.75a.75.75 0 0 1 0 1.5H8.75v3.75a.75.75 0 0 1-1.5 0V8.75H3.5a.75.75 0 0 1 0-1.5h3.75V3.5A.75.75 0 0 1 8 2.75Z"/></svg>New Connection</span>
+            <span class="m-fbtn" title="Known hosts"><svg viewBox="0 0 16 16"><path d="M8 1 2 3.5v4.2c0 3.4 2.5 6.3 6 7.3 3.5-1 6-3.9 6-7.3V3.5L8 1Zm0 1.7 4.5 1.9v3.1c0 2.6-1.9 4.9-4.5 5.8-2.6-.9-4.5-3.2-4.5-5.8V4.6L8 2.7Zm2.6 2.7L7.3 8.7 5.9 7.3a.75.75 0 1 0-1.06 1.06l1.94 1.94a.75.75 0 0 0 1.06 0l3.83-3.82a.75.75 0 0 0-1.06-1.06Z"/></svg></span>
+            <span class="m-fbtn" title="SSH keys"><svg viewBox="0 0 16 16"><path d="M10.5 1a4.5 4.5 0 0 0-4.3 5.830L1.3 11.7a1 1 0 0 0-.3.71V14a1 1 0 0 0 1 1h2.09a1 1 0 0 0 .7-.29l.71-.71V13h1.2a.8.8 0 0 0 .8-.8V11h1.2a.8.8 0 0 0 .57-.24l.9-.9A4.5 4.5 0 1 0 10.5 1Zm1.25 4.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg></span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-titlebar">
+            <div><h4>web-1</h4><p>deploy@web-1.example.com</p></div>
+            <div class="m-actions" aria-hidden="true">
+              <span class="m-split"><span><svg viewBox="0 0 16 16"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>Terminal</span><span><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span></span>
+              <span class="m-btn plain">Disconnect</span>
+            </div>
+          </div>
+
+          <div class="m-detail">
+            <div class="m-card">
+              <div class="m-status">
+                <span class="m-dot"></span>
+                <div class="m-status-text"><strong>Connected</strong><span>deploy@web-1.example.com</span></div>
+                <span class="m-btn plain small">Edit</span>
+              </div>
+              <div class="m-ledstrip">
+                <div><span class="led green"></span>Connected</div>
+                <div><span class="led blue"></span>Reachable</div>
+                <div><span class="led green"></span>Key login works <span class="note">· in use now</span></div>
+                <div><span class="led green"></span>2 of 2 tunnels active</div>
+                <div><span class="led yellow"></span>Tunnel restored 1 time</div>
+              </div>
+            </div>
+
+            <div class="m-card">
+              <div class="m-card-head"><h5>Web tunnels</h5>
+                <div class="m-tact"><span class="m-btn plain small">Check Now</span><span class="m-btn plain small">Add Tunnel</span></div></div>
+              <ul class="m-tunnels">
+                <li class="m-tunnel">
+                  <button class="switch" role="switch" aria-checked="true" aria-label="Dashboard tunnel"></button>
+                  <div class="m-tmain"><span class="m-tname">Dashboard <span class="led yellow"></span><em>restored 1 time</em></span>
+                    <span class="m-tpath">127.0.0.1:8080 → localhost:3000 · 1 connection</span></div>
+                  <div class="m-tact"><span class="m-btn plain small">Open</span><span class="m-btn plain small">Edit</span></div>
+                </li>
+                <li class="m-tunnel">
+                  <button class="switch" role="switch" aria-checked="true" aria-label="Grafana tunnel"></button>
+                  <div class="m-tmain"><span class="m-tname">Grafana <span class="led green"></span></span>
+                    <span class="m-tpath">127.0.0.1:8081 → 10.0.0.9:3000 · 0 connections</span></div>
+                  <div class="m-tact"><span class="m-btn plain small">Open</span><span class="m-btn plain small">Edit</span></div>
+                </li>
+              </ul>
+            </div>
+
+            <div class="m-card">
+              <div class="m-disc"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg><h5>Files</h5><span class="sum">Sharing dataset</span><span class="m-badge">Link live</span></div>
+              <div class="m-seg"><span>Send</span><span>Fetch</span><span class="on">Share by Link</span></div>
+              <div class="m-xrow"><label>Share</label><span class="m-chip"><span class="kind">FOLDER</span>~/Projects/dataset</span></div>
+              <div class="m-share-head"><span class="switch" role="presentation" aria-checked="true"></span><strong>Link on</strong><span class="exp" id="mock-expiry">New link in 14:59</span></div>
+              <div class="m-copy live"><span class="lab">URL</span><code>http://127.0.0.1:41817/<span class="tok-m">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset</code><button class="m-btn small" data-copy-mock="url">Copy</button></div>
+              <div class="m-copy"><span class="lab">Fetch</span><code>curl -fsSL 'http://127.0.0.1:41817/<span class="tok-m">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz' | tar xzf -</code><button class="m-btn small" data-copy-mock="cmd">Copy</button></div>
+              <div class="m-share-act"><button class="m-btn plain small" id="mock-new-link">New Link</button><span class="m-btn plain small danger">Stop Sharing</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="glass reveal"><h4>Session <span class="dots"><span class="led green"></span><span class="led amber"></span></span></h4><p>Green while connected. Amber while a dropped connection is being rebuilt.</p></div>
+      <div class="glass reveal"><h4>Reachable <span class="dots"><span class="led blue"></span><span class="led red"></span></span></h4><p>Blue when the server's SSH port answers, red when it doesn't.</p></div>
+      <div class="glass reveal"><h4>Key login <span class="dots"><span class="led green"></span><span class="led red"></span></span></h4><p>Green when it logs in without a password. Red if the key was refused.</p></div>
+      <div class="glass reveal"><h4>Tunnels <span class="dots"><span class="led green"></span><span class="led red blink"></span></span></h4><p>Green when at least one is up. Red when all are down, blinking on an error.</p></div>
+      <div class="glass reveal"><h4>Restore <span class="dots"><span class="led green"></span><span class="led yellow"></span><span class="led red"></span></span></h4><p>Never dropped, dropped and put back, or couldn't be put back.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── features ─────────────────────────── -->
+<section class="section" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">What it does for you</span>
+      <h2>The boring parts of SSH, handled.</h2>
+    </div>
+    <div class="feat-grid">
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M17 6l2.5 2.5M14.5 8.5 16.5 10.5"/></svg></div>
+        <h3>Passwordless login, verified</h3>
+        <p>Enter your password once. easySSH creates an Ed25519 key if you need one, adds it to
+          <code>authorized_keys</code>, fixes permissions and the SELinux label, then <strong>logs in
+          again with the key to prove it worked</strong>. Already have a key that gets in? It notices
+          and skips the whole step.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+        <h3>Tunnels that come back</h3>
+        <p>Laptops sleep, Wi-Fi changes, VPNs drop. Every 20 seconds easySSH checks each
+          connection can really carry traffic, and when it can't, reconnects and brings your
+          tunnels back <strong>on the same ports</strong>. You just reload the page.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div>
+        <h3>A real terminal, already in</h3>
+        <p>Opens iTerm or Terminal.app, Windows Terminal, or your usual terminal on
+          Debian/Ubuntu, already logged in. Your shell, your colours, your scrollback, your
+          tmux. easySSH never sits in the middle of your session.</p>
+      </article>
+      <article class="feat glass reveal wide">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h11M4 17h11"/><path d="m13 4 4 3-4 3M13 14l4 3-4 3"/><circle cx="20" cy="7" r="1.2"/><circle cx="20" cy="17" r="1.2"/></svg></div>
+        <h3>Your server's web apps, in your browser</h3>
+        <p>Add a tunnel, flip it on, click <strong>Open</strong>. The address is looked up
+          <em>on the server</em>, so you can reach services that only listen there, or machines your
+          laptop has no route to at all. Mark one auto-start and it comes up as soon as you connect.</p>
+        <div class="snip">127.0.0.1:<b>8080</b>   →   localhost:3000     the server's own web app
+127.0.0.1:<b>8081</b>   →   10.0.0.9:8443      a machine on its private network
+127.0.0.1:<b>5433</b>   →   db.internal:5432   anything the server can look up</div>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M12 10v6M9.5 13.5 12 16l2.5-2.5"/></svg></div>
+        <h3>Files and folders, both ways</h3>
+        <p>Send to the server or fetch back, with a progress bar. Folders travel as one
+          compressed stream, so ten thousand small files move as one transfer, permissions and
+          timestamps included. The server only needs <code>tar</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
+        <h3>Your <code>~/.ssh/config</code>, respected</h3>
+        <p>Every host in it is in the sidebar the moment you open the app, and edits show up
+          live. easySSH never rewrites your file: it only adds one <code>Include ez_config</code>
+          line, so everything you save also works as plain <code>ssh &lt;name&gt;</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M16 16l2-2M18 18l2-2"/></svg></div>
+        <h3>Keys, sorted</h3>
+        <p>Generate Ed25519 or RSA, or browse to any key: OpenSSH, an AWS <code>.pem</code> or
+          PuTTY's <code>.ppk</code>. Picked the <code>.pub</code>? It finds the private half.
+          Permissions too open? It tightens them. You shouldn't ever need <code>chmod</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3>known_hosts, painless</h3>
+        <p>A friendly editor shows every entry, its fingerprint and which connections rely on it.
+          When a host key changes, <strong>Review…</strong> puts old and new side by side and
+          <strong>Trust New Key</strong> fixes <code>ssh</code> in your terminal too.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M7 17a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 8.5a3.5 3.5 0 0 1-.5 6.97"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></div>
+        <h3>AWS EC2 in one step</h3>
+        <p>Browse to the <code>.pem</code> AWS gave you. easySSH copies it into <code>.ssh</code>
+          with the right permissions and makes the public key. Type an EC2 address and it switches
+          to key login and fills in <code>ec2-user</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M11 16h8"/></svg></div>
+        <h3>Run a quick command</h3>
+        <p>A one-off command without leaving the app, with its output, errors and exit status
+          shown right there. No terminal needed for a quick <code>df -h</code>.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"/><path d="M9 13h6M12 10v6"/></svg></div>
+        <h3>Every <code>.ssh</code> folder it finds</h3>
+        <p>The picker lists each <code>.ssh</code> folder on your machine, with how many keys and
+          hosts it holds, including the usual Windows spots. Add your own with <b>+</b>, one per
+          project if you like, and hide config hosts if you'd rather see only easySSH's own.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M7 12h10M7 15.5h6"/></svg></div>
+        <h3>Grouped, sorted, your order</h3>
+        <p>File connections into groups that fold away, sort by name, host or last used, or drag
+          them into your own order. It's all saved with your connections in
+          <code>ez_config.json</code>, never in your own config.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="12" height="9" rx="2"/><rect x="9.5" y="11" width="12" height="9" rx="2"/><path d="m12 14.5 2 1.5-2 1.5"/></svg></div>
+        <h3>A terminal for every server you pick</h3>
+        <p><kbd>⌘</kbd>-click a few connections, or <kbd>⇧</kbd>-click a range, and one click
+          opens a terminal on each, already logged in. Group them all at once, too.</p>
+      </article>
+      <article class="feat glass reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></div>
+        <h3>Copy <code>user@host</code>, or the whole command</h3>
+        <p>One click copies <code>user@host</code>, or the exact <code>ssh</code> command the
+          Terminal button would run, and easySSH shows you what landed on the clipboard.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── agents ─────────────────────────── -->
+<section class="section agents" id="agents">
+  <div class="wrap">
+    <div class="agents-grid">
+      <div class="reveal">
+        <span class="kicker">Built with agents in mind</span>
+        <h2>Hand a file to the agent on your server. In one click.</h2>
+        <p style="margin-top:16px; font-size: clamp(16px,1.5vw,18.5px); color: var(--text-2);">
+          Your AI agent, build script or notebook runs on a remote box, and it needs something
+          that's on your laptop. <strong style="color:var(--text)">Share by Link</strong> gives it a
+          URL that works <em>on that server</em>. No scp, no credentials on the box, no ports opened
+          on your network. The agent just runs <code style="font-size:.86em;padding:1px 6px;border-radius:6px;background:var(--bg-inset)">curl</code>.</p>
+        <ol class="steps">
+          <li><div><h4>Pick it</h4><p>On a connected server, open <strong>Files → Share by Link</strong> and choose a file or a whole folder.</p></div></li>
+          <li><div><h4>easySSH serves it through your SSH session</h4><p>The server listens on its own <code>127.0.0.1</code> and sends each request back down the connection you already have, the same mechanism as <code>ssh -R</code>.</p></div></li>
+          <li><div><h4>Hand over the link</h4><p>Copy the URL, or the ready-made <code>curl</code> command, and give it to your agent. A folder comes as a file list, or whole as <code>&lt;name&gt;.tar.gz</code>.</p></div></li>
+        </ol>
+      </div>
+
+      <div class="reveal">
+        <div class="terminal">
+          <div class="term-bar"><i></i><i></i><i></i><span>agent@gpu-box: ~ (on the server)</span></div>
+<div class="term-body"><span class="c"># the whole folder, unpacked</span>
+<span class="p">$ </span><span class="u">curl -fsSL 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz' | tar xzf -</span>
+
+<span class="c"># or list it, fetch what you need</span>
+<span class="p">$ </span><span class="u">curl -fsSL 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset'</span>
+<span class="o"># dataset — published by easySSH
+# Whole folder: /<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset.tar.gz
+# Each file below is fetchable at /<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset/&lt;path&gt;
+labels.csv
+train.csv
+images/0001.png</span>
+<span class="p">$ </span><span class="u">curl -fsSL -o train.csv 'http://127.0.0.1:41817/<span class="tok">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset/train.csv'</span>
+<span class="p">$ </span><span class="k">▍</span></div>
+        </div>
+        <p class="term-caption">The commands as easySSH shows them, ready to paste. Sharing a single file? You get
+          <code style="font-size:.9em">curl -fsSL -o report.pdf '…/report.pdf'</code>. Any HTTP client works: <code style="font-size:.9em">wget</code>, Python, your agent's fetch tool.</p>
+      </div>
+    </div>
+
+    <div class="sec-grid">
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/></svg>Nothing opens on your machine</h4>
+        <p>Nothing listens on your computer or your network. The connection is the outbound SSH
+          session you already have, so it works from behind home routers and office firewalls.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Server-local only</h4>
+        <p>The server listens on <code>127.0.0.1</code>, never <code>0.0.0.0</code>. Only programs
+          on that server can reach it, and only with the link.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>The link changes every 15 minutes</h4>
+        <p>Each URL carries a random 128-bit token that expires on its own. easySSH always shows the
+          current one with a countdown, and <strong>New Link</strong> replaces it instantly.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M9 13h6"/></svg>Only what you shared</h4>
+        <p>Requests can't climb out of a shared folder, symbolic links included. A wrong or expired
+          token gets a plain 404 that doesn't reveal whether anything is shared.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Easy to switch off</h4>
+        <p>One share per connection. The switch turns the link off without forgetting your
+          choice, <strong>Stop Sharing</strong> ends it, and so does disconnecting.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>Survives reconnects</h4>
+        <p>If the connection drops and easySSH rebuilds it, the share comes back too, on the same
+          address whenever the server allows.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── credentials ─────────────────────────── -->
+<section class="section">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Careful by default</span>
+      <h2>How easySSH looks after your credentials.</h2>
+    </div>
+    <ul class="trust reveal">
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Passwords never touch the disk.</strong><p>Kept in memory only while needed, for a key install or to reconnect an open connection, and gone the moment you disconnect.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Server identities are checked.</strong><p>If a host key changes, easySSH refuses to connect and asks you. Only you can say yes.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Nothing behind your back.</strong><p>Background checks and reconnects only log in to servers already in your <code style="font-size:.86em">known_hosts</code>.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Gentle on your servers.</strong><p>Background key checks offer at most five keys and back off after a refusal, up to an hour, so it never looks like an attack to fail2ban.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>The real <code style="font-size:.86em">ssh</code> runs your terminal.</strong><p>easySSH hands your terminal an ssh command and steps aside.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Plain OpenSSH, no lock-in.</strong><p>Connections live in <code style="font-size:.86em">~/.ssh/ez_config</code>, readable only by you, in the same format as your own config.</p></div></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ─────────────────────────── download ─────────────────────────── -->
+<section class="section" id="download" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Get easySSH</span>
+      <h2>Install it in a minute.</h2>
+      <p>Free and open source, for macOS, Windows and Debian/Ubuntu.</p>
+      <span class="ver-pill" id="dl-version-pill" hidden><span class="led green"></span><span id="dl-version"></span><span id="dl-downloads"></span></span>
+    </div>
+
+    <div class="dl-grid">
+      <!-- macOS -->
+      <article class="dl glass reveal" data-os="mac">
+        <span class="yours">Your computer</span>
+        <div class="dl-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.37 12.7c-.02-2.13 1.74-3.15 1.82-3.2-1-1.45-2.54-1.65-3.08-1.67-1.31-.13-2.56.77-3.22.77-.67 0-1.69-.75-2.78-.73-1.43.02-2.75.83-3.48 2.11-1.49 2.58-.38 6.39 1.07 8.48.71 1.02 1.55 2.17 2.65 2.13 1.07-.04 1.47-.69 2.76-.69 1.28 0 1.65.69 2.77.67 1.15-.02 1.87-1.04 2.57-2.07.81-1.18 1.14-2.33 1.16-2.39-.03-.01-2.22-.85-2.24-3.41ZM14.27 6.44c.59-.71.98-1.7.87-2.69-.85.03-1.88.57-2.48 1.28-.55.63-1.03 1.64-.9 2.61.95.07 1.92-.48 2.51-1.2Z"/></svg>
+          <div><h3>macOS</h3><p>Apple Silicon and Intel</p></div>
+        </div>
+        <div class="dl-btns">
+          <a class="btn btn-primary" data-asset="mac-arm" href="https://github.com/leondavi/easySSH/releases/latest"><span>Apple Silicon<small data-name="mac-arm">easySSH_…_aarch64.dmg</small></span><span aria-hidden="true">↓</span></a>
+          <a class="btn" data-asset="mac-intel" href="https://github.com/leondavi/easySSH/releases/latest"><span>Intel Mac<small data-name="mac-intel">easySSH_…_x64.dmg</small></span><span aria-hidden="true">↓</span></a>
+        </div>
+        <ol class="dl-steps">
+          <li><span>Open the <b>.dmg</b> and drag <b>easySSH</b> into <b>Applications</b>.</span></li>
+          <li><span>The first time, macOS asks you to confirm: open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. On older macOS, right-click the app and choose <b>Open</b>.</span></li>
+        </ol>
+        <p class="dl-note">Only needed once: easySSH isn't signed with a paid Apple certificate. Not sure which chip? Apple menu → About This Mac.</p>
+      </article>
+
+      <!-- Windows -->
+      <article class="dl glass reveal" data-os="win">
+        <span class="yours">Your computer</span>
+        <div class="dl-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.1 10.4 4v7.1H3V5.1Zm8.3-1.2L21 2.5v8.6h-9.7V3.9ZM3 12.9h7.4V20L3 18.9v-6Zm8.3 0H21v8.6l-9.7-1.4v-7.2Z"/></svg>
+          <div><h3>Windows</h3><p>64-bit (x64)</p></div>
+        </div>
+        <div class="dl-btns">
+          <a class="btn btn-primary" data-asset="win-exe" href="https://github.com/leondavi/easySSH/releases/latest"><span>Installer (.exe)<small data-name="win-exe">easySSH_…_x64-setup.exe</small></span><span aria-hidden="true">↓</span></a>
+          <a class="btn" data-asset="win-msi" href="https://github.com/leondavi/easySSH/releases/latest"><span>MSI package<small data-name="win-msi">easySSH_…_x64_en-US.msi</small></span><span aria-hidden="true">↓</span></a>
+        </div>
+        <ol class="dl-steps">
+          <li><span>Run the <b>-setup.exe</b> you downloaded.</span></li>
+          <li><span>Follow the installer, then start <b>easySSH</b> from the Start menu.</span></li>
+        </ol>
+        <p class="dl-note">Prefer the <code>.msi</code> for managed or scripted installs.</p>
+      </article>
+
+      <!-- Debian / Ubuntu -->
+      <article class="dl linux glass reveal" data-os="linux">
+        <span class="yours">Your computer</span>
+        <div class="dl-side">
+          <div class="dl-headcol"><div class="dl-head">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 1 0 0 19.6 9.8 9.8 0 0 0 0-19.6Zm5.6 6.3a1.55 1.55 0 1 1 0 .01v-.01ZM5.1 13.6a1.55 1.55 0 1 1 0-3.1 1.55 1.55 0 0 1 0 3.1Zm9.2 5.6a1.55 1.55 0 1 1 1.55-1.55 1.55 1.55 0 0 1-1.55 1.55Zm-2.3-2.1a5.1 5.1 0 0 1-4.13-2.1l.98-.6a4 4 0 0 0 6.06.73l.9.73a5.1 5.1 0 0 1-3.81 1.24Zm-3.15-8.2-.98-.6a5.1 5.1 0 0 1 7.94-.86l-.9.73a4 4 0 0 0-6.06.73Zm7.55 4.2a4 4 0 0 0-.23-1.35l1.1-.3a5.1 5.1 0 0 1 0 3.3l-1.1-.3a4 4 0 0 0 .23-1.35Z"/></svg>
+            <div><h3>Debian &amp; Ubuntu</h3><p>Ubuntu 22.04 / Debian 12 or newer, 64-bit</p></div>
+          </div>
+          <p class="dl-note" style="margin-top:12px">Install from the easySSH APT repository, and new versions arrive with your usual <code>sudo apt upgrade</code>.</p></div>
+          <div class="dl-btns">
+            <a class="btn" data-asset="deb" href="https://github.com/leondavi/easySSH/releases/latest"><span>Or download the .deb<small data-name="deb">easySSH_…_amd64.deb</small></span><span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+        <div class="dl-main">
+          <ol class="dl-steps"><li><span>Add the easySSH repository, once:</span></li></ol>
+          <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="apt-add">Copy</button></div><pre id="apt-add"><span class="p">$ </span>curl -fsSL https://leondavi.github.io/easySSH/key.gpg \
+  | sudo gpg --dearmor -o /usr/share/keyrings/easyssh.gpg
+<span class="p">$ </span>echo "deb [signed-by=/usr/share/keyrings/easyssh.gpg] https://leondavi.github.io/easySSH stable main" \
+  | sudo tee /etc/apt/sources.list.d/easyssh.list</pre></div>
+          <ol class="dl-steps" style="counter-reset: d 1;"><li><span>Install it:</span></li></ol>
+          <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="apt-install">Copy</button></div><pre id="apt-install"><span class="p">$ </span>sudo apt update
+<span class="p">$ </span>sudo apt install easy-ssh</pre></div>
+        </div>
+      </article>
+    </div>
+
+    <p class="dl-foot">
+      <a href="https://github.com/leondavi/easySSH/releases">All releases &amp; changelog</a>
+      <a href="https://github.com/leondavi/easySSH#building-from-source">Build it yourself</a>
+      <a href="https://github.com/leondavi/easySSH">Source on GitHub</a>
+    </p>
+  </div>
+</section>
+
+<!-- ─────────────────────────── FAQ ─────────────────────────── -->
+<section class="section" id="faq" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Questions people ask</span>
+      <h2>Good questions.</h2>
+    </div>
+    <div class="faq">
+      <details class="glass reveal"><summary>Do I need to know how SSH works to use this?</summary>
+        <div class="ans">Not at all. If you have a server address, a user name and a password, easySSH handles the rest. If you <em>are</em> an SSH expert, everything it creates is plain OpenSSH config and keys, so your usual tools keep working.</div></details>
+      <details class="glass reveal"><summary>Will it mess with my existing ~/.ssh/config?</summary>
+        <div class="ans">No. It reads your config and only ever adds one <code>Include ez_config</code> line at the top. Everything easySSH writes goes into its own <code>ez_config</code> file beside it.</div></details>
+      <details class="glass reveal"><summary>How do I give an AI agent on my server a file from my laptop?</summary>
+        <div class="ans">Connect, open <strong>Files → Share by Link</strong>, and pick the file or folder. Copy the URL (or the ready-made <code>curl</code> command) and hand it to the agent. It fetches the file straight from your laptop through the SSH connection. The link expires after 15 minutes, and easySSH always shows the current one.</div></details>
+      <details class="glass reveal"><summary>My web page stopped loading after my laptop slept.</summary>
+        <div class="ans">Usually you don't need to do anything. easySSH notices within about 20 seconds and rebuilds the tunnel, and the tunnel's lamp turns yellow to show it happened. Reload the page. In a hurry? Click <strong>Check Now</strong> on the Web tunnels card.</div></details>
+      <details class="glass reveal"><summary>Does it work with a passphrase-protected key?</summary>
+        <div class="ans">Yes. easySSH asks for the passphrase when you connect. Background checks skip such keys, because they can't type a passphrase for you.</div></details>
+      <details class="glass reveal"><summary>Is it really free? Who is responsible if something goes wrong?</summary>
+        <div class="ans">Yes, it's free. easySSH is open source under the <a href="https://github.com/leondavi/easySSH/blob/master/LICENSE">MIT licence</a>: anyone can download, use, change and share it at no cost. It comes <strong>as is, without any warranty</strong>, and its authors and maintainers accept no liability for any damage, data loss or other problem that comes from using it. Please keep backups and check what it does on servers that matter.</div></details>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── final CTA ─────────────────────────── -->
+<section class="section final">
+  <div class="wrap reveal">
+    <img src="icon.png" alt="The easySSH crab, holding a terminal" width="132" height="132" />
+    <div class="section-head center" style="margin-bottom: 0;">
+      <h2>Happy connecting.</h2>
+      <p>Your password, once. Then just your servers.</p>
+    </div>
+    <div class="cta-row">
+      <a class="btn btn-primary btn-lg" id="final-dl" href="#download">Download easySSH</a>
+      <a class="btn btn-lg" href="https://github.com/leondavi/easySSH">Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="nav-brand" href="#top"><img src="icon.png" alt="" width="28" height="28" /><span class="wordmark">easy<span class="crab-text">SSH</span></span></a>
+    <span>MIT licence · Built in Rust with <a href="https://tauri.app">Tauri&nbsp;2</a> and <a href="https://github.com/warp-tech/russh">russh</a></span>
+    <nav>
+      <a href="https://github.com/leondavi/easySSH">GitHub</a>
+      <a href="https://github.com/leondavi/easySSH/releases">Releases</a>
+      <a href="https://github.com/leondavi/easySSH/issues">Report an issue</a>
+    </nav>
+  </div>
+  <p class="wrap legal">easySSH is free, open-source software, released under the <a href="https://github.com/leondavi/easySSH/blob/master/LICENSE">MIT licence</a>. It is provided &ldquo;as is&rdquo;, without warranty of any kind, and its authors and maintainers are not liable for any claim, damage or other liability arising from its use.</p>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
