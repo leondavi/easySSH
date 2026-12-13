@@ -78,6 +78,14 @@ called from Rust, which capabilities do not restrict, so the two permissions
 were removed. This only mattered if an XSS bug ever appeared, but there was no
 reason to keep them.
 
+### CI token had the default scopes (low)
+
+`ci.yml` set no `permissions`, so every job's `GITHUB_TOKEN` had the
+repository's default scopes (CodeQL `actions/missing-workflow-permissions`).
+No job writes to the repository.
+
+**Now:** the workflow grants `contents: read` only.
+
 ## Checked and found sound
 
 - **XSS:** UI strings are set with `textContent` or the `h()` helper; the
@@ -94,6 +102,9 @@ reason to keep them.
 - **known_hosts:** entries are removed only by fingerprint, and a changed host
   key is refused and shown to the user.
 - **ssh config:** cycles of `Include` are guarded.
+- **CodeQL "hard-coded password" alerts** point at `testserver.rs` and the
+  ssh tests: dummy passwords for the in-process test server, compiled only
+  under `#[cfg(test)]`. False positives, and safe to dismiss as "used in tests".
 
 ## Left open on purpose
 
