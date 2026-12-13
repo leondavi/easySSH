@@ -51,6 +51,11 @@ pub fn ssh_args(
         }
     }
 
+    // `--` ends ssh's options, so a user or host name starting with `-` —
+    // which a hand-edited ssh config can supply — is read as the destination
+    // and never as an option such as `-oProxyCommand=…`, which would run a
+    // local command the moment the terminal opened.
+    args.push("--".into());
     args.push(profile.target());
     args
 }
@@ -607,6 +612,20 @@ mod tests {
             })
             .collect();
         p
+    }
+
+    /// A user name from a hand-edited ssh config such as
+    /// `-oProxyCommand=touch /tmp/x` must reach ssh as the destination, after
+    /// `--`, never as an option that runs a local command.
+    #[test]
+    fn a_dash_in_the_user_name_cannot_become_an_option() {
+        let mut p = profile_with_tunnels(&[]);
+        p.username = "-oProxyCommand=touch /tmp/x".into();
+        let args = ssh_args(&p, false, &[]);
+        let n = args.len();
+        assert_eq!(args[n - 2], "--", "{args:?}");
+        assert_eq!(args[n - 1], format!("{}@example.com", p.username));
+        assert!(args[..n - 2].iter().all(|a| !a.contains("ProxyCommand")));
     }
 
     #[test]
