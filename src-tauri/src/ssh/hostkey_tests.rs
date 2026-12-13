@@ -20,7 +20,7 @@ async fn a_pin_of_another_key_type_is_a_changed_key() {
     )
     .unwrap();
 
-    let err = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let err = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .err()
         .expect("a host pinned to another key type must not be trusted on first use");
@@ -34,7 +34,7 @@ async fn a_pin_of_another_key_type_is_a_changed_key() {
         crate::knownhosts::replace(dir, "127.0.0.1", port, &change.presented).unwrap(),
         1
     );
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("the accepted key should now be trusted");
     assert!(!session.first_contact);
@@ -47,7 +47,7 @@ async fn a_revoked_host_key_is_refused() {
     let port = harness::start().await;
     let kh = harness::known_hosts("revoked");
     // Meet the server once to learn its key, then revoke that key.
-    connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("first contact");
     let learned = std::fs::read_to_string(&kh).unwrap();
@@ -60,7 +60,7 @@ async fn a_revoked_host_key_is_refused() {
     std::fs::write(&kh, format!("@revoked * {key}\n")).unwrap();
 
     assert!(
-        connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+        connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
             .await
             .is_err(),
         "a revoked key must be refused"
@@ -79,7 +79,7 @@ async fn a_revoked_host_key_is_refused() {
 async fn a_pin_matches_whatever_the_case() {
     let port = harness::start().await;
     let kh = harness::known_hosts("case");
-    connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("first contact");
     // Re-record under "LOCALHOST" and connect as "localhost".
@@ -91,7 +91,7 @@ async fn a_pin_matches_whatever_the_case() {
         .collect::<Vec<_>>()
         .join(" ");
     std::fs::write(&kh, format!("[LOCALHOST]:{port} {key}\n")).unwrap();
-    let session = connect_password("localhost", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("localhost", port, "someone", harness::password(), &kh)
         .await
         .expect("a pin in another case still pins");
     assert!(!session.first_contact);

@@ -25,7 +25,7 @@ async fn shell_session(tag: &str) -> Session {
     });
     let port = rx.recv().unwrap();
     let kh = harness::known_hosts(&format!("limit-{tag}"));
-    connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("connect")
 }
@@ -70,7 +70,7 @@ async fn exec_collects_stdout_stderr_and_exit_status() {
     let port = harness::start().await;
     let kh = harness::known_hosts("exec");
 
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
 
@@ -87,7 +87,7 @@ async fn a_first_contact_host_is_recorded_in_known_hosts() {
     let port = harness::start().await;
     let kh = harness::known_hosts("tofu");
 
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
 
@@ -98,7 +98,7 @@ async fn a_first_contact_host_is_recorded_in_known_hosts() {
     assert!(kh.is_file(), "the host key should have been recorded");
 
     // Connecting again must recognise the host rather than re-learn it.
-    let again = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let again = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("reconnect");
     assert!(!again.first_contact, "the host should now be known");
@@ -118,7 +118,7 @@ async fn a_changed_host_key_is_refused_then_fixable() {
     russh::keys::known_hosts::learn_known_hosts_path("127.0.0.1", port, stale.public_key(), &kh)
         .unwrap();
 
-    let err = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let err = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .err()
         .expect("a changed host key must be refused");
@@ -132,7 +132,7 @@ async fn a_changed_host_key_is_refused_then_fixable() {
         crate::knownhosts::replace(dir, "127.0.0.1", port, &change.presented).unwrap(),
         1
     );
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("the accepted key should now be trusted");
     assert_eq!(session.fingerprint, change.fingerprint());
@@ -152,7 +152,7 @@ async fn installs_the_public_key_and_is_idempotent() {
     let port = harness::start_with_shell(home.clone()).await;
     let kh = harness::known_hosts("install-kh");
 
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
 
@@ -198,7 +198,7 @@ async fn installing_a_second_key_keeps_the_first() {
     let port = harness::start_with_shell(home.clone()).await;
     let kh = harness::known_hosts("two-keys-kh");
 
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
 
@@ -229,7 +229,7 @@ async fn a_session_that_has_gone_silent_is_not_healthy() {
     let net = harness::start_cuttable().await;
     let kh = harness::known_hosts("health-silent");
 
-    let session = connect_password("127.0.0.1", net.port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", net.port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
     assert!(
@@ -256,7 +256,7 @@ async fn a_session_whose_transport_was_reset_is_not_healthy() {
     let net = harness::start_cuttable().await;
     let kh = harness::known_hosts("health-reset");
 
-    let session = connect_password("127.0.0.1", net.port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", net.port, "someone", harness::password(), &kh)
         .await
         .expect("connect");
     assert!(healthy_within(&session.handle, TEST_PATIENCE).await);
@@ -277,7 +277,15 @@ async fn a_wrong_password_is_rejected_with_a_readable_message() {
     let port = harness::start().await;
     let kh = harness::known_hosts("badpw");
 
-    let err = match connect_password("127.0.0.1", port, "someone", "nope", &kh).await {
+    let err = match connect_password(
+        "127.0.0.1",
+        port,
+        "someone",
+        &harness::wrong_password(),
+        &kh,
+    )
+    .await
+    {
         Ok(_) => panic!("a wrong password must not authenticate"),
         Err(e) => e,
     };
@@ -325,7 +333,7 @@ fn rejects_input_that_is_not_a_key() {
 async fn channels_the_server_opens_unasked_are_refused() {
     let port = harness::start().await;
     let kh = harness::known_hosts("backchannels");
-    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+    let session = connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
         .await
         .unwrap();
     let out = exec(&session.handle, harness::PROBE_BACK_CHANNELS)

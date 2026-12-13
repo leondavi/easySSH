@@ -12,7 +12,7 @@ async fn a_login_the_server_never_answers_is_abandoned() {
     let started = std::time::Instant::now();
     let outcome = tokio::time::timeout(
         AUTH_TIMEOUT + Duration::from_secs(10),
-        connect_password("127.0.0.1", port, "someone", harness::STALL_PASSWORD, &kh),
+        connect_password("127.0.0.1", port, "someone", harness::stall_password(), &kh),
     )
     .await
     .expect("the login must give up on its own, not hang");
@@ -77,7 +77,7 @@ async fn a_stalled_login_does_not_spin_the_session_loop() {
         .expect("handshake");
     let login = tokio::spawn(async move {
         let _ = handle
-            .authenticate_password("someone", harness::STALL_PASSWORD)
+            .authenticate_password("someone", harness::stall_password())
             .await;
     });
     tokio::time::sleep(Duration::from_millis(500)).await;

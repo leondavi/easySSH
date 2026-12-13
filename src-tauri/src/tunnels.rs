@@ -347,7 +347,7 @@ mod tests {
         let port = harness::start().await;
         let kh = harness::known_hosts(tag);
         let session =
-            crate::ssh::connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+            crate::ssh::connect_password("127.0.0.1", port, "someone", harness::password(), &kh)
                 .await
                 .expect("connect");
         session.handle
@@ -442,10 +442,15 @@ mod tests {
 
         let net = crate::testserver::start_cuttable().await;
         let kh = harness::known_hosts("tunnel-silent");
-        let session =
-            crate::ssh::connect_password("127.0.0.1", net.port, "someone", harness::PASSWORD, &kh)
-                .await
-                .expect("connect");
+        let session = crate::ssh::connect_password(
+            "127.0.0.1",
+            net.port,
+            "someone",
+            harness::password(),
+            &kh,
+        )
+        .await
+        .expect("connect");
         let handle = session.handle.clone();
         let local = free_port().await;
 
