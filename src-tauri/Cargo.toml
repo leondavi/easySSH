@@ -16,7 +16,25 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-russh = { version = "0.66", default-features = false, features = ["ring", "rsa", "flate2"] }
+# russh 0.66 split its algorithms into features. The ones listed here are
+# what 0.63 always built in, and what real servers and keys need: without
+# `key-encryption` a passphrase-protected key cannot be read, without
+# `hash-sha1` a hashed known_hosts entry never matches (every connect would
+# look like a first contact), and without `key-ecdsa`, `kex-dh` or
+# `cipher-aes-ctr` some servers cannot be reached at all. `ring` replaces the
+# default aws-lc-rs backend, as before.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "rsa",
+    "flate2",
+    "key-ecdsa",
+    "key-encryption",
+    "hash-sha1",
+    "kex-dh",
+    "kex-mlkem",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+] }
 ssh-key = { version = "=0.7.0-rc.13", default-features = false, features = ["std", "alloc", "ed25519", "rsa", "rand_core", "encryption"] }
 rand = { version = "0.10", features = ["sys_rng", "thread_rng"] }
 anyhow = "1"

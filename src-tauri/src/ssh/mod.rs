@@ -6,6 +6,8 @@
 //! * `remote` — running commands on the server;
 //! * `health` — liveness checks and hanging up.
 
+#[cfg(test)]
+mod compat_tests;
 mod handler;
 mod health;
 mod remote;
