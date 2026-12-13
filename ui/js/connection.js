@@ -22,7 +22,6 @@ async function reloadSettings() {
     state.showConfigHosts = s.show_config_hosts !== false;
     state.autoRestore = s.auto_restore_tunnels !== false;
     state.terminal = s.terminal ?? "";
-    state.order = Array.isArray(s.profile_order) ? s.profile_order : [];
   } catch { /* keep the current value */ }
   try {
     state.terminals = await invoke("list_terminals");
@@ -89,6 +88,7 @@ function renderLocationPicker() {
           (l.dir_exists ? `  ·  ${l.key_count} key${l.key_count === 1 ? "" : "s"}, ${l.host_count} host${l.host_count === 1 ? "" : "s"}` : ""),
   })));
   if (active) sel.value = active;
+  $("remove-location-btn").hidden = !state.location?.added;
 
   // Always say what the current selection produced — including when it
   // produced nothing, so an empty list reads as an answer rather than a
@@ -115,6 +115,34 @@ function renderLocationPicker() {
         ? (fromConfig ? `${fromConfig} shown below` : "all already saved")
         : "hidden");
   }
+}
+
+/** Add a folder holding an ssh config to the picker, and switch to it. */
+async function addLocation() {
+  try {
+    const picked = await invoke("pick_local_path", {
+      kind: "folder",
+      title: "Choose a folder that holds an ssh config",
+      startIn: state.location?.dir ?? null,
+    });
+    if (!picked) return;
+    const loc = await invoke("add_ssh_location", { dir: picked });
+    await reloadLocations();
+    if (loc.dir !== state.location?.dir) await switchLocation(loc.dir);
+  } catch (e) { fail(e); }
+}
+
+/** Take the added folder in focus out of the picker, going back to the
+ *  default location first. Nothing on disk changes. */
+async function removeLocation() {
+  const loc = state.location;
+  if (!loc?.added) return;
+  try {
+    await switchLocation(null);
+    await invoke("remove_ssh_location", { dir: loc.dir });
+    await reloadLocations();
+    toast(`Removed ${loc.dir} from the list. Its files are untouched.`);
+  } catch (e) { fail(e); }
 }
 
 async function switchLocation(dir) {

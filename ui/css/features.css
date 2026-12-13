@@ -45,7 +45,6 @@
 }
 
 /* Compact copies in the sidebar rows. */
-.row-leds { display: flex; gap: 5px; flex: none; align-items: center; }
 .row-leds .led {
   width: 7px; height: 7px;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--led, var(--text-3)) 20%, transparent);

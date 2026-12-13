@@ -13,6 +13,7 @@
 /* ── sidebar ──────────────────────────────────────────────────────────── */
 
 .sidebar {
+  position: relative;   /* anchors the resize handle on its right edge */
   display: flex;
   flex-direction: column;
   background: var(--bg-sidebar);
@@ -168,7 +169,9 @@
 }
 .profile-swatch.live { background: var(--green); }
 
-.profile-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+/* The text takes the free width, which pins the tag and lamps to the right
+   edge so they line up from row to row. */
+.profile-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .profile-name {
   font-size: 13px; font-weight: 500; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -209,6 +212,21 @@ body.is-reordering, body.is-reordering * { cursor: grabbing !important; }
   100% { box-shadow: inset 0 0 0 1.5px transparent, 0 0 0 0 transparent; }
 }
 
+/* The grip shown on hover says a row can be picked up. It sits where the
+   selected row's accent bar is, which steps aside while hovered. */
+.drag-grip {
+  position: absolute; left: 1px; top: 50%;
+  width: 6px; height: 12px; margin-top: -6px;
+  background-image: radial-gradient(circle, var(--text-3) 1px, transparent 1.3px);
+  background-size: 3px 4px;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+  pointer-events: none;
+}
+.profile-row:hover .drag-grip { opacity: 0.9; }
+.profile-row.selected:hover::before { opacity: 0; }
+.profile-list.reordering .drag-grip { opacity: 0; }
+
 .profile-row.renaming .profile-text { flex: 1; }
 .profile-rename {
   width: 100%;
@@ -227,6 +245,7 @@ body.is-reordering, body.is-reordering * { cursor: grabbing !important; }
 .menu.context-menu {
   position: fixed; top: 0; left: 0; right: auto;
   min-width: 230px;
+  max-width: 300px;
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   outline: none;
@@ -335,8 +354,28 @@ body.is-reordering, body.is-reordering * { cursor: grabbing !important; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #subtitle {
+  display: flex; align-items: center; gap: 4px;
   font-size: 11.5px; color: var(--text-2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
 }
+#subtitle-text { overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+
+/* The small copy button after user@host: quiet until the title is hovered. */
+.copy-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none;
+  width: 18px; height: 18px; padding: 0;
+  color: var(--text-3);
+  background: transparent; border: 0; border-radius: 5px;
+  opacity: 0.55;
+  cursor: default;
+  transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+}
+.copy-chip[hidden] { display: none; }
+.copy-chip svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.titlebar-info:hover .copy-chip { opacity: 1; }
+.copy-chip:hover { background: var(--bg-hover); color: var(--text); }
+.copy-chip:focus-visible { outline: none; opacity: 1; box-shadow: 0 0 0 3px var(--accent-ring); }
+#copy-ssh-btn svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
 
 .titlebar-actions { display: flex; gap: 8px; flex: none; align-items: center; }

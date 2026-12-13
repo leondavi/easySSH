@@ -1,0 +1,195 @@
+/* sidebar.css — the parts of the connection list added in 1.6.8: the sort
+   button, group headers, the status-lamp slots and their hover card, and the
+   bar shown while several connections are chosen. */
+
+/* ── "Connections" heading with the sort button ── */
+
+.section-row { display: flex; align-items: center; justify-content: space-between; }
+.sort-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 6px;
+  font: inherit; font-size: 11px; font-weight: 500;
+  color: var(--text-3);
+  background: transparent; border: 0; border-radius: 6px;
+  cursor: default;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+.sort-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.sort-btn:hover { background: var(--bg-hover); color: var(--text); }
+.sort-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+
+/* ── sidebar: groups ── */
+
+.group-head {
+  display: flex; align-items: center; gap: 6px;
+  height: 26px;
+  margin-top: 6px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--radius);
+  font-size: 11px; font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  cursor: default;
+  transition: background 120ms var(--ease);
+}
+.group-item:first-child > .group-head { margin-top: 0; }
+.group-head:hover { background: var(--bg-hover); }
+.group-chevron { display: inline-flex; width: 14px; height: 14px; flex: none; }
+.group-chevron svg {
+  width: 14px; height: 14px;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  transform: rotate(90deg);
+  transition: transform 160ms var(--ease);
+}
+.group-item.folded .group-chevron svg { transform: none; }
+.group-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* At least one member is connected: worth seeing even while folded. */
+.group-live {
+  width: 6px; height: 6px; flex: none;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--green) 70%, transparent);
+}
+.group-count {
+  min-width: 18px; padding: 0 5px;
+  font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center;
+  color: var(--text-3);
+  background: var(--bg-hover);
+  border-radius: 8px;
+}
+/* Members sit under a faint rail, so where the group ends is plain. */
+.group-members {
+  margin: 2px 0 4px 10px;
+  padding-left: 4px;
+  border-left: 1px solid var(--divider);
+}
+.group-members[hidden] { display: none; }
+.group-head.menu-target {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--crab) 70%, transparent);
+}
+.group-head.flash { animation: row-flash 700ms var(--ease); }
+.profile-list li.group-item.dragging > .group-head {
+  background: var(--bg-card);
+  box-shadow: 0 12px 28px -10px rgba(20, 20, 40, 0.35),
+              0 0 0 0.5px color-mix(in srgb, var(--crab) 45%, transparent);
+}
+
+
+/* ── status lamps: fixed slots, so each kind lines up down the list ── */
+
+.row-leds {
+  display: grid;
+  grid-template-columns: repeat(5, 7px);
+  gap: 5px;
+  flex: none;
+  align-items: center;
+  padding: 4px 2px;          /* a larger target for the hover card */
+  margin: -4px -2px;
+}
+.led-slot { width: 7px; height: 7px; }
+.led-slot.outline {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The card that explains the lamps. */
+.lamp-tip {
+  position: fixed;
+  z-index: 60;
+  width: 280px;
+  padding: 10px 12px 8px;
+  background: color-mix(in srgb, var(--bg-card) 96%, transparent);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+  pointer-events: none;
+  animation: menu-in 120ms var(--ease);
+}
+.lamp-tip-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding-bottom: 6px; margin-bottom: 4px;
+  border-bottom: 0.5px solid var(--divider);
+}
+.lamp-tip-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lamp-tip-sub { font-size: 11px; color: var(--text-3); }
+.lamp-row {
+  display: grid; grid-template-columns: 7px 1fr; gap: 9px; align-items: start;
+  padding: 5px 6px; margin: 0 -6px;
+  border-radius: 7px;
+  transition: background 100ms var(--ease);
+}
+.lamp-row > .led, .lamp-row > .led-slot { margin-top: 4px; }
+.lamp-row.active { background: var(--bg-hover); }
+.lamp-row.off .lamp-name, .lamp-row.off .lamp-status { color: var(--text-3); }
+.lamp-line { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.lamp-name { font-weight: 600; flex: none; }
+.lamp-status { color: var(--text); text-align: right; min-width: 0; }
+.lamp-note { font-size: 11px; color: var(--text-2); margin-top: 1px; word-break: break-word; }
+.lamp-about { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+
+/* ── several connections chosen ── */
+
+.profile-row.picked:not(.selected) {
+  background: color-mix(in srgb, var(--crab) 9%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 28%, transparent);
+}
+.selection-bar {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 8px 8px;
+  padding: 6px 6px 6px 12px;
+  background: var(--glass-strong);
+  border: 0.5px solid color-mix(in srgb, var(--crab) 35%, var(--border-strong));
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-btn);
+  animation: rise 180ms var(--ease);
+}
+.selection-bar[hidden] { display: none; }
+.selection-count { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.selection-bar .btn-plain svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+
+/* ── the one-time tip under the list ── */
+
+.sidebar-tip {
+  display: flex; align-items: flex-start; gap: 6px;
+  margin: 10px 2px 4px;
+  padding: 8px 6px 8px 10px;
+  font-size: 11.5px; line-height: 1.4;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--crab) 6%, transparent);
+  border: 0.5px dashed color-mix(in srgb, var(--crab) 30%, var(--border-strong));
+  border-radius: var(--radius);
+}
+.sidebar-tip[hidden] { display: none; }
+.sidebar-tip > span { flex: 1; }
+.tip-close {
+  flex: none; width: 18px; height: 18px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-3); background: transparent; border: 0; border-radius: 5px;
+}
+.tip-close svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.tip-close:hover { background: var(--bg-hover); color: var(--text); }
+
+/* ── the sidebar's resizable edge ── */
+
+.sidebar-resizer {
+  position: absolute; top: 0; right: -3px; bottom: 0;
+  width: 6px;
+  z-index: 5;
+  cursor: col-resize;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute; top: 0; bottom: 0; left: 2.5px;
+  width: 1px;
+  background: transparent;
+  transition: background 120ms var(--ease);
+}
+.sidebar-resizer:hover::after, body.is-resizing .sidebar-resizer::after,
+.sidebar-resizer:focus-visible::after { background: var(--crab); }
+.sidebar-resizer:focus-visible { outline: none; }
+body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-select: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp-tip, .selection-bar { animation: none; }
+}

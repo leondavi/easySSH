@@ -126,6 +126,8 @@ $("show-key").addEventListener("click", () => {
 });
 $("add-config-btn").addEventListener("click", () => selected() && addToConfigSheet(selected()));
 $("ssh-location").addEventListener("change", (e) => switchLocation(e.target.value));
+$("add-location-btn").addEventListener("click", addLocation);
+$("remove-location-btn").addEventListener("click", removeLocation);
 $("generate-key").addEventListener("click", () => generateKeySheet(async (info) => {
   const p = selected();
   if (p) await saveProfile({ ...p, auth: "key", key_path: info.path });
@@ -150,12 +152,34 @@ $("auth-seg").addEventListener("click", async (e) => {
   } catch (err) { fail(err); }
 });
 
-$("terminal-btn").addEventListener("click", async () => {
+$("terminal-btn").addEventListener("click", () => {
   const p = selected();
   if (!p) return;
-  try {
-    await invoke("open_terminal", { profileId: p.id, includeTunnels: $("term-tunnels").checked });
-  } catch (e) { fail(e); }
+  // Several connections chosen: one terminal each.
+  const many = pickedIds();
+  openTerminals(many.length ? many : [p.id]);
+});
+
+$("sort-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (rowMenu) { closeRowMenu(); return; }
+  openSortMenu();
+});
+
+$("copy-ssh-btn").addEventListener("click", () => {
+  const p = selected();
+  if (!p) return;
+  const many = pickedIds();
+  if (many.length) copySshCommands(many);
+  else copySshCommand(p);
+});
+
+$("open-terminals-btn").addEventListener("click", () => openTerminals(pickedIds()));
+$("clear-selection-btn").addEventListener("click", clearPicked);
+
+$("copy-target-btn").addEventListener("click", () => {
+  const p = selected();
+  if (p) copyText(sshTarget(p), "user@host copied to clipboard");
 });
 
 $("terminal-more").addEventListener("click", (e) => {

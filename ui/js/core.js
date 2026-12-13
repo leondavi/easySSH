@@ -65,9 +65,15 @@ const state = {
   filesTab: loadPref("filesTab", "send"),
   receiveDir: "",       // default folder for fetched files
   order: [],            // profile ids in the order the user arranged; [] = automatic
+  sort: "custom",       // how the sidebar sorts: custom, name, host or recent
+  picked: new Set(),    // connections chosen together (two or more), or empty
+  anchorId: null,       // where a ⇧-click range starts
   renaming: null,       // profile id whose name is being edited in the sidebar
   dragging: false,      // a sidebar row is being dragged
   menuFor: null,        // profile id the sidebar's context menu is open for
+  // Sidebar groups folded shut, by name. A view preference, so it is kept in
+  // this machine's local storage rather than in ez_config.
+  collapsed: new Set(loadPref("collapsedGroups", [])),
 };
 
 /** A remembered UI preference. Storage can be unavailable; the UI must work
@@ -168,18 +174,97 @@ function authHasIssue(p) {
 
 /* ── toasts ───────────────────────────────────────────────────────────── */
 
-function toast(message, kind = "", ms = 4200) {
-  const el = h("div", { class: `toast ${kind}`.trim(), text: message });
-  $("toasts").append(el);
-  setTimeout(() => {
+/** At most this many toasts on screen; a new one pushes out the oldest, so
+ *  a burst of actions never stacks a column of messages. */
+const MAX_TOASTS = 3;
+
+/** A short message at the bottom of the window. `detail`, when given, is
+ *  shown under it in monospace: the exact text something produced, such as
+ *  the command that was just copied. A click dismisses it. Returns a handle
+ *  whose `dismiss()` takes it away early, for messages that announce work
+ *  in progress and are replaced by the result. */
+function toast(message, kind = "", ms = 4200, detail = "") {
+  const mark = kind === "success" ? "✓" : kind === "error" ? "!" : null;
+  const el = h("div", {
+    class: `toast ${kind}`.trim(),
+    role: kind === "error" ? "alert" : "status",
+    title: "Click to dismiss",
+  },
+    mark ? h("span", { class: "toast-mark", "aria-hidden": "true", text: mark }) : null,
+    h("div", { class: "toast-body" },
+      h("span", { class: "toast-msg", text: message }),
+      detail ? h("span", { class: "toast-detail mono", text: detail }) : null));
+  const host = $("toasts");
+  host.append(el);
+  while (host.children.length > MAX_TOASTS) host.firstElementChild.remove();
+
+  let gone = false;
+  const dismiss = () => {
+    if (gone) return;
+    gone = true;
     el.style.transition = "opacity 200ms, transform 200ms";
     el.style.opacity = "0";
     el.style.transform = "translateY(6px)";
     setTimeout(() => el.remove(), 220);
-  }, ms);
+  };
+  el.addEventListener("click", dismiss);
+  setTimeout(dismiss, ms);
+  return { dismiss };
 }
 
 const fail = (e) => toast(typeof e === "string" ? e : e?.message ?? String(e), "error", 7000);
+
+/* ── clipboard ────────────────────────────────────────────────────────── */
+
+/** Copy `text` and confirm it with `message`, showing what was copied.
+ *  WebKit can refuse clipboard access (no recent user gesture, or a denied
+ *  permission); the copy then goes through a hidden textarea and the old
+ *  `execCommand`, and only if that fails too is the text put in front of the
+ *  user to copy by hand. */
+async function copyText(text, message) {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    const area = h("textarea", { readonly: true, style: "position:fixed;opacity:0;pointer-events:none" });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    area.remove();
+  }
+  if (ok) { toast(message, "success", 3200, text); return true; }
+  // Toasts ignore the pointer, so the fallback is a sheet with the text
+  // already selected, one keystroke from copied.
+  sheet((host, close) => {
+    const box = h("textarea", { class: "key-text", readonly: true, spellcheck: "false" });
+    box.value = text;
+    mount(host,
+      h("h2", { text: "Copy" }),
+      h("p", { class: "sheet-sub", text: "The clipboard could not be reached. Press ⌘C / Ctrl+C to copy the selected text." }),
+      box,
+      h("div", { class: "sheet-actions" }, h("button", { class: "btn btn-primary", text: "Done", onclick: close })));
+    setTimeout(() => { box.focus(); box.select(); }, 40);
+  });
+  return false;
+}
+
+/** `user@host`, as typed after `ssh`. The port is left off on purpose: this
+ *  is the part people paste into scp, rsync or a chat message, and the full
+ *  command (port included) has its own copy button. */
+const sshTarget = (p) => `${p.username}@${p.host}`;
+
+/** Copy the exact command the Terminal button runs for `p`. */
+async function copySshCommand(p) {
+  try {
+    const cmd = await invoke("terminal_preview", {
+      profileId: p.id,
+      includeTunnels: $("term-tunnels").checked,
+    });
+    await copyText(cmd, "SSH command copied to clipboard");
+  } catch (e) { fail(e); }
+}
 
 /* ── sheets ───────────────────────────────────────────────────────────── */
 

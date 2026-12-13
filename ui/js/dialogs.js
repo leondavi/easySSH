@@ -69,6 +69,12 @@ function profileSheet(existing) {
     const hostIn = h("input", { type: "text", value: p.host, placeholder: "example.com or 10.0.0.5", spellcheck: "false" });
     const port = h("input", { type: "number", min: "1", max: "65535", value: String(p.port) });
     const user = h("input", { type: "text", value: p.username, placeholder: "ubuntu", spellcheck: "false" });
+    // Free text, with the groups already in use offered as suggestions.
+    const groupList = h("datalist", { id: "editor-group-names" },
+      ...groupNames().map((n) => h("option", { value: n })));
+    const groupIn = h("input", { type: "text", value: p.group || "", placeholder: "None",
+                                 list: "editor-group-names", maxlength: "40", spellcheck: "false",
+                                 autocomplete: "off" });
 
     const authSel = h("select", {},
       h("option", { value: "password", text: "Password", selected: p.auth === "password" }),
@@ -172,6 +178,7 @@ function profileSheet(existing) {
         username: user.value.trim(),
         auth: authSel.value,
         key_path: authSel.value === "key" ? (keySel.value || null) : p.key_path,
+        group: groupIn.value.trim() || null,
       });
       close();
     });
@@ -185,6 +192,8 @@ function profileSheet(existing) {
       ...field("Port", port),
       ...field("User", user),
       awsHint,
+      ...field("Group", groupIn),
+      groupList,
       ...field("Sign in with", authSel),
       keyRow,
       keyWarn,

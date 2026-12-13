@@ -1,7 +1,9 @@
-/* sidebar.js — the connection list: ordering, rendering, the row context
-   menu, inline rename, drag-to-reorder and the keyboard move shortcuts. */
+/* sidebar.js — the connection list: which connections show and in what
+   order, rendering rows (and, through groups.js, group headers), the
+   right-click menus, inline rename, and the sidebar's keyboard shortcuts.
+   Moving rows lives in reorder.js; groups in groups.js. */
 
-/* ── rendering: sidebar ───────────────────────────────────────────────── */
+/* ── which connections, in what order ─────────────────────────────────── */
 
 /** Connections the sidebar should list. Hosts that only exist in the ssh
  *  config can be hidden, leaving easySSH's own — but never one that is
@@ -25,10 +27,27 @@ function autoCompare(a, b) {
   return (b.last_connected || 0) - (a.last_connected || 0) || a.name.localeCompare(b.name);
 }
 
-/** Connections in sidebar order: the user's own arrangement once they have
- *  made one, the automatic order until then. Connections the arrangement
- *  does not mention yet — ones added since — follow it, in automatic order. */
+/** Names and hosts compare as people read them: case-insensitive, and with
+ *  numbers by value, so "pool-2" comes before "pool-10". */
+const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+
+/** The sorts the sidebar offers, by the id saved in ez_config.json. */
+const SORTS = {
+  custom: { label: "Custom", hint: "Drag to arrange" },
+  name: { label: "Name", hint: "A to Z", compare: (a, b) => natural(a.name, b.name) },
+  host: { label: "Host", hint: "Then user",
+          compare: (a, b) => natural(a.host, b.host) || natural(a.username, b.username) || natural(a.name, b.name) },
+  recent: { label: "Recently Used", hint: "Newest first",
+            compare: (a, b) => (b.last_connected || 0) - (a.last_connected || 0) || natural(a.name, b.name) },
+};
+
+/** Connections in sidebar order. A chosen sort applies as is; the custom
+ *  sort is the user's own arrangement once they have made one, the automatic
+ *  order until then, and connections the arrangement does not mention yet —
+ *  ones added since — follow it, in automatic order. */
 function orderedProfiles(list = state.profiles) {
+  const sorted = SORTS[state.sort]?.compare;
+  if (sorted) return [...list].sort(sorted);
   const rank = new Map(state.order.map((id, i) => [id, i]));
   return [...list].sort((a, b) => {
     const ra = rank.get(a.id), rb = rank.get(b.id);
@@ -39,14 +58,55 @@ function orderedProfiles(list = state.profiles) {
   });
 }
 
-/** The rows the sidebar shows right now, in order. */
+/** The connections the sidebar shows right now, in order. A search matches
+ *  the name, host, user and group. */
 function shownProfiles() {
   const term = state.filter.trim().toLowerCase();
   return orderedProfiles(listedProfiles().filter((p) =>
     !term ||
     p.name.toLowerCase().includes(term) ||
     p.host.toLowerCase().includes(term) ||
-    p.username.toLowerCase().includes(term)));
+    p.username.toLowerCase().includes(term) ||
+    (groupOf(p) || "").toLowerCase().includes(term)));
+}
+
+/* ── rendering ────────────────────────────────────────────────────────── */
+
+/** One connection's row. */
+function profileRow(p) {
+  const live = statusOf(p.id).connected;
+  const key = `p:${p.id}`;
+  const row = h("div", {
+    class: `profile-row${p.id === state.selectedId ? " selected" : ""}` +
+      `${state.picked.has(p.id) ? " picked" : ""}${key === state.menuFor ? " menu-target" : ""}`,
+    onclick: (e) => {
+      if (swallowClick) { swallowClick = false; return; }
+      // A double click on the name renames, as in Finder's sidebar.
+      if (e.detail === 2 && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.target.closest(".profile-name")) {
+        startRename(p.id);
+        return;
+      }
+      rowClick(e, p.id);
+    },
+    oncontextmenu: (e) => {
+      e.preventDefault();
+      // A right-click inside a multiple choice acts on all of it.
+      if (state.picked.size > 1 && state.picked.has(p.id)) openPickedMenu(e.clientX, e.clientY);
+      else openRowMenu(p.id, e.clientX, e.clientY);
+    },
+    onpointerdown: rowPointerDown,
+  },
+    // Shown on hover: the row can be picked up and moved.
+    h("span", { class: "drag-grip", "aria-hidden": "true", title: "Drag to reorder" }),
+    h("span", { class: `profile-swatch${live ? " live" : ""}`,
+                style: !live && p.color ? `background:${p.color}` : null }),
+    // Long names are cut short in the row; the full name and target show on hover.
+    h("div", { class: "profile-text", title: `${p.name}\n${sshTarget(p)}${groupOf(p) ? ` · ${groupOf(p)}` : ""}` },
+      h("span", { class: "profile-name", text: p.name }),
+      h("span", { class: "profile-sub", text: sshTarget(p) })),
+    p.from_config ? h("span", { class: "row-tag", title: "From your ssh config", text: "cfg" }) : null,
+    rowLamps(p));
+  return h("li", { "data-key": key, "data-id": p.id }, row);
 }
 
 function renderSidebar() {
@@ -56,67 +116,42 @@ function renderSidebar() {
   if (state.renaming || state.dragging) return;
   const list = $("profile-list");
   const shown = shownProfiles();
+  const searching = !!state.filter.trim();
 
-  list.replaceChildren(...shown.map((p) => {
-    const live = statusOf(p.id).connected;
-    const row = h("div", {
-      class: `profile-row${p.id === state.selectedId ? " selected" : ""}${p.id === state.menuFor ? " menu-target" : ""}`,
-      onclick: (e) => {
-        if (swallowClick) { swallowClick = false; return; }
-        // A double click on the name renames, as in Finder's sidebar.
-        if (e.detail === 2 && e.target.closest(".profile-name")) { startRename(p.id); return; }
-        select(p.id);
-      },
-      oncontextmenu: (e) => { e.preventDefault(); openRowMenu(p.id, e.clientX, e.clientY); },
-      onpointerdown: (e) => rowPointerDown(e, p.id),
-    },
-      h("span", { class: `profile-swatch${live ? " live" : ""}`,
-                  style: !live && p.color ? `background:${p.color}` : null }),
-      h("div", { class: "profile-text" },
-        h("span", { class: "profile-name", text: p.name }),
-        h("span", { class: "profile-sub", text: `${p.username}@${p.host}` })),
-      p.from_config ? h("span", { class: "row-tag", title: "From your ssh config", text: "cfg" }) : null,
-      (() => {
-        const l = leds(p);
-        const shown = [l.connected, l.reachable, l.keyAuth, l.tunnel, l.restore].filter(Boolean);
-        return h("span", {
-          class: "row-leds",
-          title: shown.map((x) => x.label + (x.note ? ` (${x.note})` : "")).join("\n"),
-        }, ...shown.map((x) => h("span", { class: `led ${x.cls}` })));
-      })());
-    return h("li", { "data-id": p.id }, row);
-  }));
+  hideLampTip();
+  list.replaceChildren(...layoutUnits(shown).map((u) => u.group
+    ? renderGroup(u, u.members.map(profileRow), searching)
+    : profileRow(u.profile)));
 
+  renderSidebarTip();
   $("sidebar-empty").hidden = shown.length > 0;
-  $("sidebar-empty").textContent = state.filter.trim()
+  $("sidebar-empty").textContent = searching
     ? "No matches."
     : state.profiles.length
       ? "No saved connections — the hosts from your ssh config are hidden."
       : "No connections yet.";
 }
 
-/* ── sidebar: rename, reorder ─────────────────────────────────────────── */
-
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const keyHint = (shift, arrow) => MAC
   ? `${shift ? "⇧" : ""}⌥${arrow}`
   : `${shift ? "Shift+" : ""}Alt+${arrow}`;
+const copyHint = (shift) => MAC ? `${shift ? "⇧" : ""}⌘C` : `${shift ? "Ctrl+Shift+C" : "Ctrl+C"}`;
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Set after a drag so the click the browser fires on release does not also
- *  select the row. */
-let swallowClick = false;
-
-/** Re-render the sidebar, sliding each row from where it was to where it is
- *  now, so a move reads as a move rather than a jump. */
+/** Re-render the sidebar, sliding each row and group from where it was to
+ *  where it is now, so a move reads as a move rather than a jump. */
 function animateSidebar(change) {
   const list = $("profile-list");
-  const before = new Map([...list.children].map((li) =>
-    [li.dataset.id, li.getBoundingClientRect().top]));
+  const tops = () => new Map([...list.querySelectorAll("li[data-key]")]
+    // A row inside a folded group has no box; there is nothing to slide.
+    .filter((li) => li.offsetParent)
+    .map((li) => [li.dataset.key, li]));
+  const before = new Map([...tops()].map(([k, li]) => [k, li.getBoundingClientRect().top]));
   change();
   if (reducedMotion()) return;
-  for (const li of list.children) {
-    const was = before.get(li.dataset.id);
+  for (const [k, li] of tops()) {
+    const was = before.get(k);
     if (was === undefined) continue;
     const dy = was - li.getBoundingClientRect().top;
     if (Math.abs(dy) < 0.5) continue;
@@ -125,66 +160,41 @@ function animateSidebar(change) {
   }
 }
 
-/** A brief glow on a row that just moved or was renamed, so the eye finds it. */
-function flashRow(id) {
+/** The element to highlight for a row (`p:<id>`) or a group (`g:<name>`). */
+function keyTarget(key) {
+  const li = $("profile-list").querySelector(`li[data-key="${CSS.escape(key)}"]`);
+  return li?.querySelector(":scope > .profile-row, :scope > .group-head") ?? null;
+}
+
+/** A brief glow on a row or group that just moved or was renamed, so the eye
+ *  finds it. */
+function flashKey(key) {
   if (reducedMotion()) return;
-  const row = $("profile-list").querySelector(`li[data-id="${CSS.escape(id)}"] .profile-row`);
-  row?.classList.add("flash");
-  setTimeout(() => row?.classList.remove("flash"), 700);
+  const el = keyTarget(key);
+  el?.classList.add("flash");
+  setTimeout(() => el?.classList.remove("flash"), 700);
 }
+const flashRow = (id) => flashKey(`p:${id}`);
 
-/** Store a new arrangement. `ids` is every current connection in its new
- *  order; ids from elsewhere (another .ssh location) keep their place after. */
-async function applyOrder(ids, movedId) {
-  const prev = state.order;
-  const present = new Set(ids);
-  state.order = [...ids, ...prev.filter((id) => !present.has(id))];
-  animateSidebar(renderSidebar);
-  if (movedId) flashRow(movedId);
-  try {
-    await invoke("set_profile_order", { order: state.order });
-  } catch (e) {
-    state.order = prev;
-    animateSidebar(renderSidebar);
-    fail(e);
-  }
-}
+/* ── right-click menus ────────────────────────────────────────────────── */
 
-/** Move a connection among the rows on screen: `up`, `down`, `top`,
- *  `bottom`, or `{ anchor, after }` to land next to another row. With a
- *  search active, it moves past the neighbours you can see. */
-function moveProfile(id, place) {
-  const visible = shownProfiles().map((p) => p.id);
-  const i = visible.indexOf(id);
-  if (i < 0) return;
-  let anchor, after;
-  if (place === "up") { if (i === 0) return; anchor = visible[i - 1]; after = false; }
-  else if (place === "down") { if (i === visible.length - 1) return; anchor = visible[i + 1]; after = true; }
-  else if (place === "top") { if (i === 0) return; anchor = visible[0]; after = false; }
-  else if (place === "bottom") { if (i === visible.length - 1) return; anchor = visible.at(-1); after = true; }
-  else ({ anchor, after } = place);
-  if (anchor === id) return;
-
-  const all = orderedProfiles().map((p) => p.id).filter((x) => x !== id);
-  all.splice(all.indexOf(anchor) + (after ? 1 : 0), 0, id);
-  applyOrder(all, id);
-}
-
-async function useAutomaticOrder() {
-  const prev = state.order;
-  state.order = [];
-  animateSidebar(renderSidebar);
-  try {
-    await invoke("set_profile_order", { order: [] });
-    toast("Connections are back in automatic order");
-  } catch (e) {
-    state.order = prev;
-    animateSidebar(renderSidebar);
-    fail(e);
-  }
-}
-
-/* context menu */
+/** Small 16×16 stroke icons for menu items. */
+const GLYPH = {
+  rename: "M11.1 2.2a1.6 1.6 0 0 1 2.3 0l.4.4a1.6 1.6 0 0 1 0 2.3L6 12.7 2.5 13.5l.8-3.5 7.8-7.8Z",
+  up: "M8 3.5 3.5 8M8 3.5 12.5 8M8 3.5v9",
+  down: "M8 12.5 3.5 8M8 12.5 12.5 8M8 12.5v-9",
+  top: "M3.5 2.5h9M8 5.5 4.5 9M8 5.5 11.5 9M8 5.5v8",
+  bottom: "M3.5 13.5h9M8 10.5 4.5 7M8 10.5 11.5 7M8 10.5v-8",
+  auto: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5",
+  copy: "M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z",
+  command: "M3 4.5 6 7.5 3 10.5M7.5 11.5h5",
+  group: "M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5Z",
+  ungroup: "M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5ZM6 9.5h4",
+  collapse: "M4 6.5 8 10.5 12 6.5",
+  check: "M3.5 8.5 6.5 11.5 12.5 4.5",
+  none: "",
+  expand: "M6.5 4 10.5 8 6.5 12",
+};
 
 let rowMenu = null;
 
@@ -193,40 +203,35 @@ function closeRowMenu() {
   rowMenu.remove();
   rowMenu = null;
   state.menuFor = null;
-  $("profile-list").querySelector(".menu-target")?.classList.remove("menu-target");
+  $("profile-list").querySelectorAll(".menu-target")
+    .forEach((el) => el.classList.remove("menu-target"));
 }
 
-function openRowMenu(id, x, y) {
+/** Open a menu at the pointer for the row or group `key`. `entries` holds
+ *  `{ label, glyph, keys, action, disabled }` items, `"sep"` for a divider,
+ *  `{ foot }` for a closing tip, and null for an item left out. */
+function popupMenu(x, y, key, head, entries) {
   closeRowMenu();
-  const p = state.profiles.find((q) => q.id === id);
-  if (!p || state.renaming) return;
-  const visible = shownProfiles().map((q) => q.id);
-  const i = visible.indexOf(id);
-  const first = i <= 0, last = i === visible.length - 1;
+  if (state.renaming) return;
 
   const icon = (d) => h("span", { class: "menu-icon", html:
     `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>` });
-  const item = (label, glyph, keys, action, disabled = false) =>
-    h("button", {
-      class: "menu-item", role: "menuitem", disabled,
-      onclick: () => { closeRowMenu(); action(); },
-    }, icon(glyph), h("span", { class: "menu-text", text: label }),
-       keys ? h("kbd", { class: "menu-keys", text: keys }) : null);
-  const sep = () => h("div", { class: "menu-sep", role: "separator" });
+  const build = (e) => {
+    if (!e) return null;
+    if (e === "sep") return h("div", { class: "menu-sep", role: "separator" });
+    if (e.foot) return h("div", { class: "menu-foot", text: e.foot });
+    return h("button", {
+      class: "menu-item", role: "menuitem", disabled: !!e.disabled,
+      onclick: () => { closeRowMenu(); e.action(); },
+    }, icon(e.glyph), h("span", { class: "menu-text", text: e.label }),
+       e.keys ? h("kbd", { class: "menu-keys", text: e.keys }) : null);
+  };
 
   rowMenu = h("div", { class: "menu context-menu", role: "menu", tabindex: "-1" },
     h("div", { class: "menu-head" },
-      h("span", { class: "menu-head-name", text: p.name }),
-      h("span", { class: "menu-head-sub", text: `${p.username}@${p.host}` })),
-    item("Rename…", "M11.1 2.2a1.6 1.6 0 0 1 2.3 0l.4.4a1.6 1.6 0 0 1 0 2.3L6 12.7 2.5 13.5l.8-3.5 7.8-7.8Z", MAC ? "" : "F2", () => startRename(id)),
-    sep(),
-    item("Move Up", "M8 3.5 3.5 8M8 3.5 12.5 8M8 3.5v9", keyHint(false, "↑"), () => moveProfile(id, "up"), first),
-    item("Move Down", "M8 12.5 3.5 8M8 12.5 12.5 8M8 12.5v-9", keyHint(false, "↓"), () => moveProfile(id, "down"), last),
-    item("Move to Top", "M3.5 2.5h9M8 5.5 4.5 9M8 5.5 11.5 9M8 5.5v8", keyHint(true, "↑"), () => moveProfile(id, "top"), first),
-    item("Move to Bottom", "M3.5 13.5h9M8 10.5 4.5 7M8 10.5 11.5 7M8 10.5v-8", keyHint(true, "↓"), () => moveProfile(id, "bottom"), last),
-    state.order.length ? [sep(),
-      item("Use Automatic Order", "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5", "", useAutomaticOrder)] : null,
-    h("div", { class: "menu-foot", text: "Tip: drag a connection to reorder it" }));
+      h("span", { class: "menu-head-name", text: head.name }),
+      h("span", { class: "menu-head-sub", text: head.sub })),
+    ...entries.map(build));
 
   rowMenu.addEventListener("keydown", (e) => {
     const items = [...rowMenu.querySelectorAll(".menu-item:not(:disabled)")];
@@ -246,9 +251,37 @@ function openRowMenu(id, x, y) {
   rowMenu.style.transformOrigin = `${x - left}px ${y > top ? "bottom" : "top"}`;
   rowMenu.focus();
 
-  state.menuFor = id;
-  $("profile-list").querySelector(`li[data-id="${CSS.escape(id)}"] .profile-row`)
-    ?.classList.add("menu-target");
+  state.menuFor = key;
+  if (key) keyTarget(key)?.classList.add("menu-target");
+}
+
+function openRowMenu(id, x, y) {
+  const p = state.profiles.find((q) => q.id === id);
+  if (!p) return;
+  const key = `p:${id}`;
+  const { first, last } = placeOf(key);
+  const group = groupOf(p);
+  popupMenu(x, y, key, { name: p.name, sub: group ? `${sshTarget(p)} · ${group}` : sshTarget(p) }, [
+    { label: "Copy user@host", glyph: GLYPH.copy, keys: copyHint(false),
+      action: () => copyText(sshTarget(p), "user@host copied to clipboard") },
+    { label: "Copy SSH Command", glyph: GLYPH.command, keys: copyHint(true),
+      action: () => copySshCommand(p) },
+    { label: "Open Terminal", glyph: GLYPH.command, action: () => openTerminals([id]) },
+    "sep",
+    { label: "Rename…", glyph: GLYPH.rename, keys: MAC ? "" : "F2", action: () => startRename(id) },
+    { label: group ? "Change Group…" : "Add to Group…", glyph: GLYPH.group, action: () => groupSheet(p) },
+    group ? { label: "Remove from Group", glyph: GLYPH.ungroup,
+              action: () => fileInGroup(id, null).catch(fail) } : null,
+    "sep",
+    { label: "Move Up", glyph: GLYPH.up, keys: keyHint(false, "↑"), action: () => moveProfile(id, "up"), disabled: first },
+    { label: "Move Down", glyph: GLYPH.down, keys: keyHint(false, "↓"), action: () => moveProfile(id, "down"), disabled: last },
+    { label: "Move to Top", glyph: GLYPH.top, keys: keyHint(true, "↑"), action: () => moveProfile(id, "top"), disabled: first },
+    { label: "Move to Bottom", glyph: GLYPH.bottom, keys: keyHint(true, "↓"), action: () => moveProfile(id, "bottom"), disabled: last },
+    state.sort === "custom" && state.order.length ? "sep" : null,
+    state.sort === "custom" && state.order.length
+      ? { label: "Use Automatic Order", glyph: GLYPH.auto, action: useAutomaticOrder } : null,
+    { foot: `Tip: drag to reorder${group ? " within the group" : ""} · ${MAC ? "⌘" : "Ctrl"}-click to select several` },
+  ]);
 }
 
 document.addEventListener("pointerdown", (e) => {
@@ -258,13 +291,16 @@ window.addEventListener("blur", closeRowMenu);
 window.addEventListener("resize", closeRowMenu);
 document.querySelector(".sidebar-scroll")?.addEventListener("scroll", closeRowMenu);
 
-/* inline rename */
+/* ── inline rename ────────────────────────────────────────────────────── */
 
 function startRename(id) {
   closeRowMenu();
   if (state.renaming) return;
   const p = state.profiles.find((q) => q.id === id);
   if (!p) return;
+  // A connection in a folded group has no row to type into; open the group.
+  const group = groupOf(p);
+  if (group && state.collapsed.has(group)) toggleGroup(group, true);
   renderSidebar();
   const li = $("profile-list").querySelector(`li[data-id="${CSS.escape(id)}"]`);
   if (!li) return;
@@ -317,144 +353,96 @@ function startRename(id) {
   }
 }
 
-/* drag to reorder */
-
-function rowPointerDown(e, id) {
-  if (e.button !== 0 || state.renaming || e.target.closest("input")) return;
-  const li = e.currentTarget.closest("li");
-  const startX = e.clientX, startY = e.clientY;
-  let drag = null;
-
-  const onMove = (ev) => {
-    if (!drag) {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
-      drag = beginDrag(li, id, startY);
-      if (!drag) { stop(); return; }
-    }
-    ev.preventDefault();
-    drag.move(ev.clientY);
-  };
-  const onUp = () => {
-    stop();
-    if (drag) {
-      swallowClick = true;
-      setTimeout(() => { swallowClick = false; }, 0);
-      drag.drop();
-    }
-  };
-  const onCancel = () => { stop(); drag?.drop(true); };
-  const stop = () => {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    window.removeEventListener("pointercancel", onCancel);
-  };
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", onUp);
-  window.addEventListener("pointercancel", onCancel);
-}
-
-function beginDrag(li, id, startY) {
-  const list = $("profile-list");
-  const items = [...list.children];
-  const from = items.indexOf(li);
-  if (items.length < 2 || from < 0) return null;
-  closeRowMenu();
-
-  const scroller = list.closest(".sidebar-scroll");
-  const box = () => scroller.getBoundingClientRect();
-  // Positions in the scroller's content, so scrolling mid-drag is harmless.
-  const contentY = (clientY) => clientY - box().top + scroller.scrollTop;
-  const slots = items.map((el) => {
-    const r = el.getBoundingClientRect();
-    return { top: contentY(r.top), height: r.height };
-  });
-  const step = slots[1].top - slots[0].top;   // row height plus the gap
-  const origin = contentY(startY);
-  const minDy = slots[0].top - slots[from].top;
-  const maxDy = slots.at(-1).top - slots[from].top;
-
-  state.dragging = true;
-  document.body.classList.add("is-reordering");
-  list.classList.add("reordering");
-  li.classList.add("dragging");
-
-  let to = from, lastY = startY, raf = 0;
-
-  const place = () => {
-    const dy = Math.min(maxDy, Math.max(minDy, contentY(lastY) - origin));
-    li.style.transform = `translateY(${dy}px)`;
-    const centre = slots[from].top + slots[from].height / 2 + dy;
-    to = from;
-    for (let j = 0; j < items.length; j++) {
-      const mid = slots[j].top + slots[j].height / 2;
-      if (j < from && centre < mid) { to = j; break; }
-      if (j > from && centre > mid) to = j;
-    }
-    items.forEach((el, j) => {
-      if (j === from) return;
-      const shift = j >= to && j < from ? step : j <= to && j > from ? -step : 0;
-      el.style.transform = shift ? `translateY(${shift}px)` : "";
-    });
-  };
-
-  // Scroll when the pointer nears an edge of a list taller than the window.
-  const autoScroll = () => {
-    const b = box();
-    const edge = 32;
-    const v = lastY < b.top + edge ? -(b.top + edge - lastY)
-      : lastY > b.bottom - edge ? lastY - (b.bottom - edge) : 0;
-    if (v) {
-      scroller.scrollTop += Math.max(-14, Math.min(14, v / 2));
-      place();
-    }
-    raf = requestAnimationFrame(autoScroll);
-  };
-  raf = requestAnimationFrame(autoScroll);
-
-  return {
-    move(clientY) { lastY = clientY; place(); },
-    drop(cancelled = false) {
-      cancelAnimationFrame(raf);
-      const target = items[to]?.dataset.id;
-      const finish = () => {
-        state.dragging = false;
-        document.body.classList.remove("is-reordering");
-        list.classList.remove("reordering");
-      };
-      if (cancelled || to === from || !target) {
-        // Glide back to where it started.
-        li.classList.add("settling");
-        for (const el of items) el.style.transform = "";
-        setTimeout(() => {
-          li.classList.remove("dragging", "settling");
-          finish();
-          renderSidebar();
-        }, reducedMotion() ? 0 : 200);
-        return;
-      }
-      finish();
-      moveProfile(id, { anchor: target, after: to > from });
-    },
-  };
-}
-
-/* keyboard: ⌥↑ / ⌥↓ move the selected connection, with ⇧ to the ends;
-   F2 renames it */
+/* ── keyboard ─────────────────────────────────────────────────────────────
+   For the selected connection, when no field has focus:
+   ⌥↑ / ⌥↓ move it, with ⇧ to the ends;  F2 renames it;
+   ⌘C copies user@host, and ⇧⌘C the full ssh command (Ctrl on other systems).
+   ⌘C only acts when nothing is selected on the page, so copying text the
+   user highlighted works as it always did. */
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "F2" && !e.altKey && !e.metaKey && !e.ctrlKey && !currentSheet && !state.renaming
-      && !e.target.closest?.("input, textarea, select, [contenteditable]") && selected()) {
+  const inField = !!e.target.closest?.("input, textarea, select, [contenteditable]");
+  const free = !currentSheet && !state.renaming && !rowMenu && !inField;
+  const p = selected();
+  if (!free || !p) return;
+
+  if (e.key === "F2" && !e.altKey && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    startRename(selected().id);
+    startRename(p.id);
     return;
   }
+
+  const cmd = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (cmd && !e.altKey && (e.key || "").toLowerCase() === "c" && !String(getSelection() || "")) {
+    e.preventDefault();
+    const many = pickedIds();
+    if (e.shiftKey) many.length ? copySshCommands(many) : copySshCommand(p);
+    else if (many.length) {
+      const targets = many.map((id) => sshTarget(state.profiles.find((q) => q.id === id)));
+      copyText(targets.join("\n"), `${targets.length} user@host lines copied to clipboard`);
+    } else copyText(sshTarget(p), "user@host copied to clipboard");
+    return;
+  }
+
   if (!e.altKey || e.metaKey || e.ctrlKey) return;
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-  if (currentSheet || state.renaming || rowMenu) return;
-  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
-  const p = selected();
-  if (!p) return;
   e.preventDefault();
   const up = e.key === "ArrowUp";
   moveProfile(p.id, e.shiftKey ? (up ? "top" : "bottom") : (up ? "up" : "down"));
+});
+
+/* ── the one-time tip ─────────────────────────────────────────────────────
+   Right-click, dragging and ⌘-click are invisible until someone tries them,
+   so the list says so once, under the connections, until dismissed. */
+
+function renderSidebarTip() {
+  const show = !loadPref("sidebarTipSeen", false) && state.profiles.length > 1;
+  $("sidebar-tip").hidden = !show;
+  if (show) {
+    $("sidebar-tip-text").textContent =
+      `Right-click a connection for more · drag to reorder · ${MAC ? "⌘" : "Ctrl"}-click to select several`;
+  }
+}
+
+$("dismiss-tip-btn").addEventListener("click", () => {
+  savePref("sidebarTipSeen", true);
+  renderSidebarTip();
+});
+
+/* ── resizing the sidebar ─────────────────────────────────────────────────
+   Long connection names were cut short at the fixed width. The edge of the
+   sidebar can be dragged (or moved with ←/→ when focused) between the two
+   limits below, and the width is remembered; double-click resets it. */
+
+const SIDEBAR_MIN = 220, SIDEBAR_MAX = 440, SIDEBAR_DEFAULT = 252;
+
+function setSidebarWidth(px, save = true) {
+  const w = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, px)));
+  document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
+  if (save) savePref("sidebarWidth", w);
+}
+setSidebarWidth(loadPref("sidebarWidth", SIDEBAR_DEFAULT), false);
+
+$("sidebar-resizer").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const handle = e.currentTarget;
+  handle.setPointerCapture(e.pointerId);
+  document.body.classList.add("is-resizing");
+  const move = (ev) => setSidebarWidth(ev.clientX, false);
+  const up = (ev) => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    document.body.classList.remove("is-resizing");
+    setSidebarWidth(ev.clientX);
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
+});
+$("sidebar-resizer").addEventListener("dblclick", () => setSidebarWidth(SIDEBAR_DEFAULT));
+$("sidebar-resizer").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  const now = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w"), 10) || SIDEBAR_DEFAULT;
+  setSidebarWidth(now + (e.key === "ArrowRight" ? 16 : -16));
 });

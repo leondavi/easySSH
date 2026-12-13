@@ -48,6 +48,22 @@
   display: flex; justify-content: flex-end; gap: 8px;
   margin-top: 18px;
 }
+.sheet-actions > .grow { flex: 1; }
+
+/* Existing groups, one click to choose. */
+.group-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px 108px; }
+.chip {
+  height: 22px; padding: 0 10px;
+  font: inherit; font-size: 11.5px; font-weight: 500;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 0.5px solid var(--border-strong);
+  border-radius: 11px;
+  cursor: default;
+}
+.chip:hover { background: var(--bg-hover); }
+.chip.chosen { color: var(--text-on-accent); background: var(--crab-gloss); border-color: transparent; }
+.chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 
 .sheet-error {
   margin-top: 12px; padding: 9px 11px;
@@ -99,6 +115,31 @@
   animation: rise 220ms var(--ease);
   white-space: pre-wrap;
 }
+.toast {
+  display: flex; align-items: flex-start; gap: 8px;
+  pointer-events: auto;   /* the column ignores the pointer; a toast takes clicks */
+  cursor: default;
+}
+.toast-body > span { display: block; }
+/* A small round mark for success and errors, so the kind reads at a glance. */
+.toast-mark {
+  flex: none;
+  width: 16px; height: 16px; margin-top: 0.5px;
+  border-radius: 50%;
+  font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
+  color: #fff;
+  background: currentColor;
+}
+.toast.success .toast-mark { background: var(--green); }
+.toast.error .toast-mark { background: var(--red); }
+/* What was copied, or produced: shown as-is, and long commands wrap. */
+.toast-detail {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text;
+}
 .toast.error { color: var(--red); }
 .toast.success { color: var(--green); }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
@@ -132,7 +173,23 @@
   color: var(--text-3);
   padding-left: 2px;
 }
-#ssh-location { height: 24px; font-size: 12px; width: 100%; }
+#ssh-location { height: 24px; font-size: 12px; width: 100%; min-width: 0; }
+.location-row { display: flex; gap: 4px; align-items: center; }
+.location-row > #ssh-location { flex: 1; }
+/* Small square buttons beside the picker. */
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 24px; height: 24px; padding: 0;
+  color: var(--text-2);
+  background: var(--glass-strong);
+  border: 0.5px solid var(--border-strong);
+  border-radius: 7px;
+  cursor: default;
+}
+.icon-btn[hidden] { display: none; }
+.icon-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+.icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 
 .location-summary {
   font-size: 11px;
