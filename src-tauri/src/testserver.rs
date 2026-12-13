@@ -12,6 +12,9 @@ use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 
 pub const PASSWORD: &str = "correct-horse";
+/// A password the server never answers: its session goes silent mid-login, the
+/// way a server stuck in PAM or behind a half-open socket does.
+pub const STALL_PASSWORD: &str = "never-answers";
 
 /// A forward to this host is refused, as the server would refuse one to a
 /// target that is down.
@@ -38,6 +41,9 @@ impl Handler for Server {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if password == STALL_PASSWORD {
+            std::future::pending::<()>().await;
+        }
         if password == PASSWORD {
             Ok(Auth::Accept)
         } else {
@@ -51,8 +57,9 @@ impl Handler for Server {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        public_key: &ssh_key::PublicKey,
+        verified: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
+        let public_key = verified.public_key;
         let trusted = self
             .accept_key
             .as_ref()

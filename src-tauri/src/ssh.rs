@@ -212,6 +212,35 @@ impl Output {
     }
 }
 
+/// How long logging in may take once the handshake is done.
+///
+/// russh puts no deadline of its own on authentication, so a server that goes
+/// quiet after the key exchange — a half-open socket after the laptop slept, a
+/// `sshd` stuck in PAM — would leave the login awaiting a reply forever. Kept
+/// below the keepalive interval so a stalled login is abandoned before the
+/// session loop's keepalive timer first fires on it: russh before 0.66 never
+/// re-armed that timer on an unauthenticated session and spun a core at 100%
+/// from then on (issue #1), and nothing is gained by waiting that long anyway.
+#[cfg(not(test))]
+const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Run the login steps on a freshly opened connection under `AUTH_TIMEOUT`.
+async fn logging_in<T>(
+    host: &str,
+    steps: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(AUTH_TIMEOUT, steps)
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "{host} stopped responding while logging in (no answer in {}s)",
+                AUTH_TIMEOUT.as_secs()
+            )
+        })?
+}
+
 fn config() -> Arc<Config> {
     Arc::new(Config {
         // Long enough to survive a slow VPN handshake, short enough to fail visibly.
@@ -324,7 +353,11 @@ pub async fn connect_password_with(
 ) -> Result<Session> {
     let mut opened = open(host, port, known_hosts, policy).await?;
     let handle = &mut opened.handle;
+    logging_in(host, password_login(handle, username, password)).await?;
+    Ok(finish(opened))
+}
 
+async fn password_login(handle: &mut Handle<Client>, username: &str, password: &str) -> Result<()> {
     let result = handle
         .authenticate_password(username, password)
         .await
@@ -353,8 +386,7 @@ pub async fn connect_password_with(
             return Err(anyhow!("the server rejected that username or password"));
         }
     }
-
-    Ok(finish(opened))
+    Ok(())
 }
 
 /// Connect using a private key file.
@@ -377,16 +409,19 @@ pub async fn connect_key(
     let mut opened = open(host, port, known_hosts, policy).await?;
     let handle = &mut opened.handle;
 
-    // RSA keys must be signed with a hash the server actually accepts; older
-    // servers want SHA-1 while modern ones require SHA-2.
-    let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
-    let result = handle
-        .authenticate_publickey(
-            username,
-            PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
-        )
-        .await
-        .context("public key authentication failed")?;
+    let result = logging_in(host, async {
+        // RSA keys must be signed with a hash the server actually accepts;
+        // older servers want SHA-1 while modern ones require SHA-2.
+        let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
+        handle
+            .authenticate_publickey(
+                username,
+                PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
+            )
+            .await
+            .context("public key authentication failed")
+    })
+    .await?;
 
     if !result.success() {
         return Err(anyhow!(
@@ -432,19 +467,26 @@ pub async fn find_working_key(
 
     let mut opened = open(host, port, known_hosts, policy).await?;
     let handle = &mut opened.handle;
-    let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
 
-    for (path, key) in loaded {
-        let result = handle
-            .authenticate_publickey(
-                username,
-                PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
-            )
-            .await
-            .context("public key authentication failed")?;
-        if result.success() {
-            return Ok(Some((path, finish(opened))));
+    let found = logging_in(host, async {
+        let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
+        for (path, key) in loaded {
+            let result = handle
+                .authenticate_publickey(
+                    username,
+                    PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
+                )
+                .await
+                .context("public key authentication failed")?;
+            if result.success() {
+                return Ok(Some(path));
+            }
         }
+        Ok(None)
+    })
+    .await?;
+    if let Some(path) = found {
+        return Ok(Some((path, finish(opened))));
     }
 
     let _ = handle
@@ -1123,5 +1165,99 @@ mod tests {
         assert!(sanitize_public_key("ssh-ed25519 not+valid+base64!!").is_err());
         // A newline could smuggle a second authorized_keys entry.
         assert!(sanitize_public_key("ssh-ed25519 AAAA me\nssh-rsa BBBB attacker").is_err());
+    }
+}
+
+/// Issue #1: two cores pinned for 33 hours. A login the server never answered
+/// waited forever, and russh before 0.66 spun its session loop once the
+/// keepalive timer fired on that unauthenticated session.
+#[cfg(test)]
+mod stalled_login {
+    use super::*;
+    use crate::testserver as harness;
+
+    #[tokio::test]
+    async fn a_login_the_server_never_answers_is_abandoned() {
+        let port = harness::start().await;
+        let kh = harness::known_hosts("stalled-login");
+        let started = std::time::Instant::now();
+        let outcome = tokio::time::timeout(
+            AUTH_TIMEOUT + Duration::from_secs(10),
+            connect_password("127.0.0.1", port, "someone", harness::STALL_PASSWORD, &kh),
+        )
+        .await
+        .expect("the login must give up on its own, not hang");
+        let err = outcome
+            .err()
+            .expect("a login that got no answer cannot succeed");
+        assert!(
+            err.to_string()
+                .contains("stopped responding while logging in"),
+            "unexpected error: {err:#}"
+        );
+        assert!(started.elapsed() < AUTH_TIMEOUT + Duration::from_secs(5));
+    }
+
+    /// Process CPU time, from `ps`, in seconds.
+    fn cpu_secs() -> f64 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "time=", "-p", &std::process::id().to_string()])
+            .output()
+            .expect("ps");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let clock = text
+            .trim()
+            .rsplit('-')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        clock.split(':').fold(0.0, |acc, part| {
+            acc * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+        })
+    }
+
+    /// Measures the whole process's CPU time, so other tests running beside it
+    /// would skew it: run alone with
+    /// `cargo test stalled_login -- --ignored --test-threads=1`.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "measures process CPU time; run on its own"]
+    async fn a_stalled_login_does_not_spin_the_session_loop() {
+        let port = harness::start().await;
+        let handler = Client {
+            host: "127.0.0.1".into(),
+            port,
+            known_hosts: harness::known_hosts("stalled-spin"),
+            policy: HostKeyPolicy::LearnUnknown,
+            fingerprint: Default::default(),
+            first_contact: Default::default(),
+            changed: Default::default(),
+            publish: Default::default(),
+        };
+        // A keepalive far shorter than the app's, so the timer that used to
+        // spin fires within the test.
+        let cfg = Arc::new(Config {
+            inactivity_timeout: Some(Duration::from_secs(3600)),
+            keepalive_interval: Some(Duration::from_millis(200)),
+            keepalive_max: 3,
+            ..Default::default()
+        });
+        let mut handle = client::connect(cfg, ("127.0.0.1", port), handler)
+            .await
+            .expect("handshake");
+        let login = tokio::spawn(async move {
+            let _ = handle
+                .authenticate_password("someone", harness::STALL_PASSWORD)
+                .await;
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let before = cpu_secs();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let used = cpu_secs() - before;
+        login.abort();
+        assert!(
+            used < 1.0,
+            "{used:.2}s of CPU in 3s while a login was stalled"
+        );
     }
 }
