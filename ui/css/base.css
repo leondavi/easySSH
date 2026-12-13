@@ -1,0 +1,154 @@
+/* base.css — design tokens (light and dark) and document-wide base styles.
+   Loaded first; every other stylesheet reads these custom properties. */
+
+/* ============================================================================
+   easySSH — design system.
+   Glass surfaces over a soft ambient backdrop, with the crab's orange as the
+   one accent. Light and dark are driven entirely by these tokens.
+   ========================================================================== */
+
+:root {
+  /* The crab. One hue, used sparingly: primary actions, the selection, focus,
+     switches and progress. Everything else stays neutral so it reads. */
+  --crab:          #f26b21;
+  --crab-hi:       #ff9a4d;
+  --crab-deep:     #c9480f;
+  --crab-gloss:    linear-gradient(180deg, #ffa25a 0%, #f47a2e 48%, #e35d17 100%);
+  --crab-sheen:    linear-gradient(180deg, rgba(255,255,255,0.38), rgba(255,255,255,0) 55%);
+  --crab-glow:     0 6px 18px -8px rgba(242, 107, 33, 0.65);
+
+  --accent:        var(--crab);
+  --accent-hover:  #f47a2e;
+  --accent-press:  var(--crab-deep);
+  --accent-ring:   rgba(242, 107, 33, 0.32);
+
+  /* Status colours keep their meanings; "reachable" is still blue. */
+  --blue:          #007aff;
+  --green:         #34c759;
+  --orange:        #ff9f0a;
+  --yellow:        #ffd60a;
+  --red:           #ff3b30;
+
+  --ambient:
+    radial-gradient(1100px 620px at 108% -12%, rgba(242, 107, 33, 0.13), transparent 62%),
+    radial-gradient(900px 640px at -12% 112%, rgba(96, 120, 255, 0.07), transparent 60%),
+    #f4f4f6;
+
+  --bg-window:     #f4f4f6;
+  --bg-sidebar:    rgba(248, 248, 250, 0.62);
+  --bg-card:       #ffffff;
+  --glass:         rgba(255, 255, 255, 0.66);
+  --glass-strong:  rgba(255, 255, 255, 0.82);
+  --glass-edge:    rgba(255, 255, 255, 0.75);
+  --glass-line:    rgba(0, 0, 0, 0.07);
+  --bg-inset:      rgba(118, 118, 128, 0.09);
+  --bg-hover:      rgba(0, 0, 0, 0.045);
+  --bg-active:     rgba(0, 0, 0, 0.075);
+
+  --text:          #1d1d1f;
+  --text-2:        #6b6b72;
+  --text-3:        #9a9aa1;
+  --text-on-accent:#ffffff;
+
+  --border:        rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --divider:       rgba(0, 0, 0, 0.06);
+
+  --shadow-card:   0 0 0 0.5px var(--glass-line), 0 1px 2px rgba(0,0,0,0.04),
+                   0 10px 30px -14px rgba(20, 20, 40, 0.18), inset 0 1px 0 var(--glass-edge);
+  --shadow-btn:    0 0.5px 1px rgba(0,0,0,0.10), inset 0 0.5px 0 rgba(255,255,255,0.7);
+  --shadow-sheet:  0 30px 80px -20px rgba(20, 20, 40, 0.40), 0 0 0 0.5px rgba(0,0,0,0.10),
+                   inset 0 1px 0 var(--glass-edge);
+  --blur:          saturate(175%) blur(26px);
+
+  --radius-sm: 6px;
+  --radius:    8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --sidebar-w: 252px;
+  --titlebar-h: 54px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --crab:          #ff7a2e;
+    --crab-hi:       #ffa35f;
+    --crab-deep:     #d4541a;
+    --crab-gloss:    linear-gradient(180deg, #ffa963 0%, #ff8034 46%, #e8601c 100%);
+    --crab-glow:     0 8px 22px -8px rgba(255, 122, 46, 0.55);
+    --accent-hover:  #ff8a40;
+    --accent-ring:   rgba(255, 122, 46, 0.40);
+
+    --blue:          #0a84ff;
+    --green:         #32d74b;
+    --orange:        #ff9f0a;
+    --yellow:        #ffd60a;
+    --red:           #ff453a;
+
+    --ambient:
+      radial-gradient(1100px 620px at 108% -12%, rgba(255, 122, 46, 0.17), transparent 60%),
+      radial-gradient(900px 640px at -12% 112%, rgba(90, 100, 190, 0.14), transparent 60%),
+      #121214;
+
+    --bg-window:     #121214;
+    --bg-sidebar:    rgba(28, 28, 32, 0.58);
+    --bg-card:       #232326;
+    --glass:         rgba(40, 40, 46, 0.52);
+    --glass-strong:  rgba(44, 44, 50, 0.80);
+    --glass-edge:    rgba(255, 255, 255, 0.06);
+    --glass-line:    rgba(255, 255, 255, 0.07);
+    --bg-inset:      rgba(255, 255, 255, 0.055);
+    --bg-hover:      rgba(255, 255, 255, 0.06);
+    --bg-active:     rgba(255, 255, 255, 0.10);
+
+    --text:          #f5f5f7;
+    --text-2:        #a4a4aa;
+    --text-3:        #6f6f76;
+
+    --border:        rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider:       rgba(255, 255, 255, 0.07);
+
+    --shadow-card:   0 0 0 0.5px var(--glass-line), 0 14px 34px -16px rgba(0,0,0,0.75),
+                     inset 0 1px 0 var(--glass-edge);
+    --shadow-btn:    0 0.5px 1px rgba(0,0,0,0.5), inset 0 0.5px 0 rgba(255,255,255,0.10);
+    --shadow-sheet:  0 34px 90px -20px rgba(0,0,0,0.8), 0 0 0 0.5px rgba(255,255,255,0.10),
+                     inset 0 1px 0 var(--glass-edge);
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* The UA rule for [hidden] is display:none at the lowest specificity, so any
+   `display` we set on a class would silently defeat it. */
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+               "Segoe UI", Inter, system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg-window);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  cursor: default;
+}
+
+.mono {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  letter-spacing: -0.1px;
+  user-select: text;
+  cursor: text;
+}
+
+::selection { background: var(--accent-ring); }
