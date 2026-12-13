@@ -806,7 +806,7 @@ mod tests {
             "127.0.0.1",
             port,
             "someone",
-            crate::testserver::PASSWORD,
+            crate::testserver::password(),
             &kh,
         )
         .await

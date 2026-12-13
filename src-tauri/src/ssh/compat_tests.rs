@@ -14,12 +14,15 @@ fn a_passphrase_protected_key_can_be_loaded() {
     let dir = std::env::temp_dir().join(format!("easyssh-compat-key-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let info = crate::keys::generate(&dir, "locked", "ed25519", "test", Some("hunter2")).unwrap();
+    // Passphrases made up per run, like the test server's passwords.
+    let passphrase = crate::testserver::password();
+    let info = crate::keys::generate(&dir, "locked", "ed25519", "test", Some(passphrase)).unwrap();
 
-    let key = load_secret_key(&info.path, Some("hunter2"))
+    let key = load_secret_key(&info.path, Some(passphrase))
         .expect("russh must be built with `key-encryption` to read this key");
     assert_eq!(key.algorithm(), russh::keys::Algorithm::Ed25519);
-    assert!(load_secret_key(&info.path, Some("wrong")).is_err());
+    let wrong = crate::testserver::wrong_password();
+    assert!(load_secret_key(&info.path, Some(wrong.as_str())).is_err());
 }
 
 /// Servers with only an ECDSA host key (common on older images and some

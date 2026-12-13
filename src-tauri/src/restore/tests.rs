@@ -30,9 +30,15 @@ async fn rig(tag: &str) -> Rig {
     // Record the server under the address the profile uses, as the user's
     // own first connect would have. The unattended reconnect refuses
     // anything it does not already know.
-    let first = ssh::connect_password("127.0.0.1", net.upstream, "someone", harness::PASSWORD, &kh)
-        .await
-        .expect("learn the host key");
+    let first = ssh::connect_password(
+        "127.0.0.1",
+        net.upstream,
+        "someone",
+        harness::password(),
+        &kh,
+    )
+    .await
+    .expect("learn the host key");
     ssh::disconnect(&first.handle).await;
 
     let local = {
@@ -66,7 +72,7 @@ async fn rig(tag: &str) -> Rig {
     };
 
     // The live session goes through the proxy.
-    let session = ssh::connect_password("127.0.0.1", net.port, "someone", harness::PASSWORD, &kh)
+    let session = ssh::connect_password("127.0.0.1", net.port, "someone", harness::password(), &kh)
         .await
         .expect("connect through the proxy");
 
@@ -76,7 +82,7 @@ async fn rig(tag: &str) -> Rig {
         .expect("mock app");
     let handle = app.handle().clone();
 
-    let mut live = LiveSession::new(session, "test".into(), Some(harness::PASSWORD.into()));
+    let mut live = LiveSession::new(session, "test".into(), Some(harness::password().into()));
     let running = spawn(
         &handle,
         live.session.handle.clone(),

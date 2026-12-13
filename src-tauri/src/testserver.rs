@@ -5,16 +5,40 @@
 //! reading them. This server is small enough to be obviously correct and lets
 //! the client be driven end to end.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use russh::server::{Auth, Handler, Msg, Session};
 use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 
-pub const PASSWORD: &str = "correct-horse";
-/// A password the server never answers: its session goes silent mid-login, the
-/// way a server stuck in PAM or behind a half-open socket does.
-pub const STALL_PASSWORD: &str = "never-answers";
+/// The test server's passwords are made up afresh for each test run rather
+/// than written in the source. They guard nothing but a server on 127.0.0.1
+/// that lives for one test, but a literal password is what code scanning
+/// (CodeQL's `rust/hard-coded-cryptographic-value`) looks for, and a fixed
+/// one buys the tests nothing.
+fn random_secret() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+static PASSWORD: LazyLock<String> = LazyLock::new(random_secret);
+static STALL_PASSWORD: LazyLock<String> = LazyLock::new(random_secret);
+
+/// The password the test server accepts.
+pub fn password() -> &'static str {
+    &PASSWORD
+}
+
+/// A password the server never answers: its session goes silent mid-login,
+/// the way a server stuck in PAM or behind a half-open socket does.
+pub fn stall_password() -> &'static str {
+    &STALL_PASSWORD
+}
+
+/// A password the server rejects. Fresh on every call, so it can never be
+/// one of the two above.
+pub fn wrong_password() -> String {
+    random_secret()
+}
 
 /// Run as a command, this makes the server try to open channels back to the
 /// client that the client never asked for (a session, X11, agent), and print
@@ -46,10 +70,10 @@ impl Handler for Server {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
-        if password == STALL_PASSWORD {
+        if password == stall_password() {
             std::future::pending::<()>().await;
         }
-        if password == PASSWORD {
+        if password == self::password() {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::Reject {
