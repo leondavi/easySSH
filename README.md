@@ -181,7 +181,8 @@ says what it measures and what it shows right now.
   connection or a whole group, use its menu, or press ⌥↑ / ⌥↓.
 - **Saved with your connections.** Groups, the sort and your order are kept in
   `ez_config.json` beside `ez_config`, so they travel with that `.ssh` folder.
-  Your own ssh config never sees them.
+  Your own ssh config never sees them, and grouping one of its hosts leaves
+  that host exactly as your config defines it.
 - **Several at once.** ⌘-click (Ctrl-click on Windows and Linux) to pick more
   than one connection, or ⇧-click for a range. **Terminal** then opens one
   terminal per connection, and right-click offers the same, plus grouping them

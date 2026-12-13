@@ -2,15 +2,15 @@
    headers, the header row, its menu, folding a group shut, and the sheets
    that file a connection into a group or rename one.
 
-   A group is a name carried by each member (`Profile.group`, saved in
-   ez_config.json beside easySSH's own connections — the user's ssh config
-   never sees it). So a group exists while something is in it, has no order
-   of its own, and appears where its first member falls in the sidebar order.
-   Hosts read from the ssh config are not grouped; filing one makes it an
-   easySSH connection first, as renaming it does. */
+   A group is a name carried by each member (`Profile.group`), saved in
+   ez_config.json; the user's ssh config never sees it. A host read from that
+   config keeps its group in the sidebar layout instead, so grouping it never
+   copies it into ez_config (where it would take over `ssh <alias>`). A group
+   exists while something is in it, has no order of its own, and appears
+   where its first member falls in the sidebar order. */
 
 /** The group a connection is shown under, or null. */
-const groupOf = (p) => (p.from_config ? null : p.group) || null;
+const groupOf = (p) => p.group || null;
 
 /** Gather an ordered list of connections into the sidebar's top-level rows:
  *  `{ key: "p:<id>", profile }` for an ungrouped connection, and
@@ -144,7 +144,6 @@ function groupSheet(target) {
   // What the sheet starts from: the group they all share, if they do.
   const shared = many.every((q) => groupOf(q) === groupOf(many[0])) ? groupOf(many[0]) : null;
   const p = { ...many[0], group: shared };
-  const fromConfig = many.some((q) => q.from_config);
   const fileAll = async (name) => {
     for (const q of many) await fileInGroup(q.id, name);
   };
@@ -176,10 +175,7 @@ function groupSheet(target) {
       h("h2", { text: p.group ? "Change group" : "Add to group" }),
       h("p", { class: "sheet-sub", text:
         (many.length > 1 ? `Choose a group for these ${many.length} connections` : `Choose a group for ${p.name}`) +
-        ", or type a new name to start one." +
-        (fromConfig
-          ? ` ${many.length > 1 ? "Hosts" : "This host"} from your ssh config become easySSH connections, saved in ez_config; your own config file is not changed.`
-          : "") }),
+        ", or type a new name to start one. Groups are saved in ez_config.json; your own ssh config is not changed." }),
       ...field("Group", input),
       chips,
       err,

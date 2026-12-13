@@ -6,16 +6,16 @@
 //! places it where its first member falls in the user's order. That keeps
 //! reordering, deleting and renaming connections free of group bookkeeping.
 //!
-//! Groups belong to the connections easySSH owns. The name is saved in
-//! `ez_config.json`, the sidecar to `ez_config`; the user's own ssh config is
-//! never touched. Filing a host that was read from the ssh config makes it
-//! easySSH's own first, exactly as renaming it from the sidebar does.
+//! Everything is saved in `ez_config.json`, the sidecar to `ez_config`; the
+//! user's own ssh config is never touched. A connection easySSH owns carries
+//! its group on its own entry. A host read from the ssh config gets its group
+//! in the sidebar layout instead (`SidebarLayout::config_groups`): an earlier
+//! version adopted it into ez_config, and that copy, included first, quietly
+//! took over `ssh <alias>` for the whole machine (found in review).
 
 use tauri::State;
 
-use super::err;
-use super::profiles::adopt;
-use crate::model::Profile;
+use crate::model::{Profile, SidebarLayout};
 use crate::state::AppState;
 
 /// The longest group name the sidebar will take: a header, not a sentence.
@@ -37,18 +37,31 @@ pub(super) fn clean_group(name: Option<&str>) -> Result<Option<String>, String> 
 }
 
 /// File one connection under `group`, or take it out of its group with
-/// `None`. Returns the connection as it now stands.
-fn assign(profiles: &mut [Profile], id: &str, group: Option<String>) -> Result<Profile, String> {
+/// `None`. A host from the ssh config is filed in the layout and stays the
+/// config's; one easySSH owns carries the group itself. Returns the
+/// connection as the UI should now show it.
+fn assign(
+    profiles: &mut [Profile],
+    layout: &mut SidebarLayout,
+    id: &str,
+    group: Option<String>,
+) -> Result<Profile, String> {
     let profile = profiles
         .iter_mut()
         .find(|p| p.id == id)
         .ok_or("that connection no longer exists")?;
-    // Leaving an ssh-config host ungrouped is not an edit, so it is not a
-    // reason to copy it into ez_config.
-    if profile.group != group {
-        adopt(profile);
-        profile.group = group;
+    if profile.from_config {
+        match &group {
+            Some(name) => layout.config_groups.insert(id.to_string(), name.clone()),
+            None => layout.config_groups.remove(id),
+        };
+        let mut shown = profile.clone();
+        shown.group = group;
+        return Ok(shown);
     }
+    profile.group = group;
+    // Adopted before this change: its group may still be in the layout.
+    layout.config_groups.remove(id);
     Ok(profile.clone())
 }
 
@@ -56,13 +69,31 @@ fn assign(profiles: &mut [Profile], id: &str, group: Option<String>) -> Result<P
 /// its connections ungrouped where they were. Renaming onto a group that
 /// already exists merges the two, which is what dragging one name onto
 /// another would mean. Returns how many connections changed.
-fn rename_in(profiles: &mut [Profile], from: &str, to: Option<&str>) -> usize {
+fn rename_in(
+    profiles: &mut [Profile],
+    layout: &mut SidebarLayout,
+    from: &str,
+    to: Option<&str>,
+) -> usize {
     let mut changed = 0;
     for p in profiles
         .iter_mut()
         .filter(|p| p.group.as_deref() == Some(from))
     {
         p.group = to.map(str::to_string);
+        changed += 1;
+    }
+    let filed: Vec<String> = layout
+        .config_groups
+        .iter()
+        .filter(|(_, g)| g.as_str() == from)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in filed {
+        match to {
+            Some(name) => layout.config_groups.insert(id, name.to_string()),
+            None => layout.config_groups.remove(&id),
+        };
         changed += 1;
     }
     changed
@@ -77,10 +108,12 @@ pub async fn set_profile_group(
     group: Option<String>,
 ) -> Result<Profile, String> {
     let group = clean_group(group.as_deref())?;
-    let mut inner = state.inner.lock().await;
-    let updated = assign(&mut inner.profiles, &profile_id, group)?;
-    inner.persist().map_err(err)?;
-    Ok(updated)
+    state.inner.lock().await.change_and_persist(|inner| {
+        let crate::state::Inner {
+            profiles, layout, ..
+        } = inner;
+        assign(profiles, layout, &profile_id, group)
+    })
 }
 
 /// Rename a group, or dissolve it with `to = None`.
@@ -91,13 +124,15 @@ pub async fn rename_group(
     to: Option<String>,
 ) -> Result<usize, String> {
     let to = clean_group(to.as_deref())?;
-    let mut inner = state.inner.lock().await;
-    let changed = rename_in(&mut inner.profiles, &from, to.as_deref());
-    if changed == 0 {
-        return Err(format!("there is no group called \"{from}\" any more"));
-    }
-    inner.persist().map_err(err)?;
-    Ok(changed)
+    state.inner.lock().await.change_and_persist(|inner| {
+        let crate::state::Inner {
+            profiles, layout, ..
+        } = inner;
+        match rename_in(profiles, layout, &from, to.as_deref()) {
+            0 => Err(format!("there is no group called \"{from}\" any more")),
+            changed => Ok(changed),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -142,31 +177,47 @@ mod tests {
         assert!(clean_group(Some(&"x".repeat(MAX_GROUP))).is_ok());
     }
 
+    /// Found in review: grouping a config host adopted it into ez_config,
+    /// and that copy, included first, took over `ssh <alias>`. It is now
+    /// filed in the layout and stays the config's own.
     #[test]
-    fn filing_a_config_host_makes_it_easyssh_s_own() {
-        let mut list = vec![profile("a", None)];
+    fn filing_a_config_host_leaves_it_the_configs() {
+        let mut list = vec![profile("cfg-a", None)];
         list[0].from_config = true;
         list[0].customized = false;
+        let mut layout = SidebarLayout::default();
 
-        let got = assign(&mut list, "a", Some("prod".into())).unwrap();
-        assert_eq!(got.group.as_deref(), Some("prod"));
-        // Now saved to ez_config, and still reachable by its old alias.
-        assert!(!got.from_config && got.customized);
-        assert_eq!(got.config_alias.as_deref(), Some("serv-a"));
+        let shown = assign(&mut list, &mut layout, "cfg-a", Some("prod".into())).unwrap();
+        assert_eq!(shown.group.as_deref(), Some("prod"));
+        assert!(
+            list[0].from_config && list[0].group.is_none(),
+            "not adopted"
+        );
+        assert_eq!(
+            layout.config_groups.get("cfg-a").map(String::as_str),
+            Some("prod")
+        );
+
+        assign(&mut list, &mut layout, "cfg-a", None).unwrap();
+        assert!(layout.config_groups.is_empty());
     }
 
     #[test]
-    fn leaving_a_config_host_ungrouped_does_not_adopt_it() {
+    fn an_owned_connection_carries_its_group_itself() {
         let mut list = vec![profile("a", None)];
-        list[0].from_config = true;
-        let got = assign(&mut list, "a", None).unwrap();
-        assert!(got.from_config, "nothing changed, so nothing to save");
+        let mut layout = SidebarLayout::default();
+        // A group left in the layout from before the host was adopted.
+        layout.config_groups.insert("a".into(), "old".into());
+        let got = assign(&mut list, &mut layout, "a", Some("prod".into())).unwrap();
+        assert_eq!(got.group.as_deref(), Some("prod"));
+        assert!(layout.config_groups.is_empty());
     }
 
     #[test]
     fn filing_an_unknown_connection_fails() {
         let mut list = vec![profile("a", None)];
-        assert!(assign(&mut list, "gone", Some("prod".into())).is_err());
+        let mut layout = SidebarLayout::default();
+        assert!(assign(&mut list, &mut layout, "gone", Some("prod".into())).is_err());
     }
 
     #[test]
@@ -177,17 +228,23 @@ mod tests {
             profile("c", Some("new")),
             profile("d", None),
         ];
-        assert_eq!(rename_in(&mut list, "old", Some("new")), 2);
+        let mut layout = SidebarLayout::default();
+        layout.config_groups.insert("cfg-x".into(), "old".into());
+        assert_eq!(rename_in(&mut list, &mut layout, "old", Some("new")), 3);
         let groups: Vec<_> = list.iter().map(|p| p.group.as_deref()).collect();
         assert_eq!(groups, [Some("new"), Some("new"), Some("new"), None]);
+        assert_eq!(layout.config_groups["cfg-x"], "new");
     }
 
     #[test]
     fn dissolving_a_group_leaves_its_members_ungrouped() {
         let mut list = vec![profile("a", Some("old")), profile("b", Some("keep"))];
-        assert_eq!(rename_in(&mut list, "old", None), 1);
+        let mut layout = SidebarLayout::default();
+        layout.config_groups.insert("cfg-x".into(), "old".into());
+        assert_eq!(rename_in(&mut list, &mut layout, "old", None), 2);
         assert_eq!(list[0].group, None);
         assert_eq!(list[1].group.as_deref(), Some("keep"));
-        assert_eq!(rename_in(&mut list, "missing", None), 0);
+        assert!(layout.config_groups.is_empty());
+        assert_eq!(rename_in(&mut list, &mut layout, "missing", None), 0);
     }
 }

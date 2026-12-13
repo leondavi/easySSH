@@ -121,11 +121,13 @@ function renderSidebar() {
   const shown = shownProfiles();
   const searching = !!state.filter.trim();
 
+  const tipFor = lampTipFor;
   hideLampTip();
   list.replaceChildren(...layoutUnits(shown).map((u) => u.group
     ? renderGroup(u, u.members.map(profileRow), searching)
     : profileRow(u.profile)));
 
+  restoreLampTip(tipFor);
   renderSidebarTip();
   $("sort-btn").hidden = state.profiles.length < 2;
   $("sidebar-empty").hidden = shown.length > 0;

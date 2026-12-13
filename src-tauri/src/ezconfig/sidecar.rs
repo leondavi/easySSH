@@ -157,6 +157,7 @@ mod tests {
         let layout = SidebarLayout {
             sort: SortMode::Name,
             order: vec!["b".into(), "a".into()],
+            ..Default::default()
         };
         let text = render(&[meta("a"), meta("b")], &layout).unwrap();
         let (metas, back) = parse(text.as_bytes()).unwrap();
@@ -185,6 +186,7 @@ mod tests {
         let layout = SidebarLayout {
             sort: SortMode::Recent,
             order: Vec::new(),
+            ..Default::default()
         };
         let text = render(&[meta("serv")], &layout).unwrap();
         let old: Vec<OldMeta> = serde_json::from_str(&text).expect("an old reader must not fail");

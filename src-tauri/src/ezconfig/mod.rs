@@ -365,12 +365,45 @@ pub fn save(dir: &Path, profiles: &[Profile], layout: &SidebarLayout) -> io::Res
             last_connected: p.last_connected,
             config_alias: p.config_alias.clone(),
             tunnels: p.tunnels.clone(),
-            group: p.group.clone(),
+            // A host adopted from the ssh config keeps the group it was
+            // filed under while it was the config's.
+            group: p
+                .group
+                .clone()
+                .or_else(|| layout.config_groups.get(&p.id).cloned()),
         });
     }
 
-    crate::keys::ensure_dir(dir).map_err(|e| io::Error::other(e.to_string()))?;
-    let json = sidecar::render(&metas, layout)
+    // Create the folder only if it is missing. An existing one is left as
+    // it is: chmod-ing it to 0700 on every save (found in review) changed a
+    // shared or added folder's permissions when the user merely sorted the
+    // list, and failed outright on a folder they do not own, /etc/ssh say.
+    if !dir.exists() {
+        crate::keys::ensure_dir(dir).map_err(|e| io::Error::other(e.to_string()))?;
+    }
+    // A file that exists but cannot be read would load as empty, and saving
+    // over it would throw away every connection it held (found in review:
+    // after a `sudo easySSH` left them owned by root). Refuse instead.
+    for existing in [path_for(dir), meta_path_for(dir)] {
+        if let Err(e) = fs::File::open(&existing) {
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!(
+                        "{} exists but cannot be read ({e}); not overwriting it",
+                        existing.display()
+                    ),
+                ));
+            }
+        }
+    }
+    // Once a host belongs to easySSH its group travels on its own entry, so
+    // the layout stops holding one for it.
+    let mut layout = layout.clone();
+    layout
+        .config_groups
+        .retain(|id, _| !owned.iter().any(|p| &p.id == id));
+    let json = sidecar::render(&metas, &layout)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     // Someone who only sorts the hosts from their own ssh config has no
     // connections for ez_config to hold. Creating it then would also add an
@@ -425,6 +458,11 @@ pub fn ensure_include(dir: &Path) -> io::Result<()> {
     };
     let existing = String::from_utf8_lossy(&raw);
 
+    // ssh resolves a relative Include against ~/.ssh, not the folder of the
+    // file that includes it. Only the default location can say just
+    // `ez_config`; any other folder must name its own file in full, or
+    // `ssh -F <folder>/config` would pull in ~/.ssh/ez_config instead.
+    let target = include_target(dir);
     let present = existing.lines().any(|line| {
         let line = line.trim();
         if line.starts_with('#') {
@@ -432,24 +470,55 @@ pub fn ensure_include(dir: &Path) -> io::Result<()> {
         }
         let mut words = line.split_whitespace();
         words.next().map(|w| w.eq_ignore_ascii_case("include")) == Some(true)
-            && words.any(|w| is_managed(Path::new(w.trim_matches('"'))))
+            && words.any(|w| {
+                let w = w.trim_matches('"');
+                // A relative line only counts where ssh would read it as
+                // this folder's file: in the default location.
+                is_managed(Path::new(w)) && (Path::new(w).is_absolute() || target == FILE_NAME)
+            })
     });
     if present {
         return Ok(());
+    }
+
+    // A folder that is not the default may carry the relative line an
+    // earlier version wrote, which ssh reads as ~/.ssh/ez_config. That line
+    // is easySSH's own, so it is pointed at this folder's file rather than
+    // left beside a second one.
+    if target != FILE_NAME {
+        let relative = format!("Include {FILE_NAME}");
+        let text = String::from_utf8_lossy(&raw);
+        if let Some(line) = text.lines().find(|l| l.trim() == relative) {
+            let fixed = text.replacen(line, &format!("Include {}", quote_value(&target)), 1);
+            return write_private(&path, fixed.as_bytes());
+        }
     }
 
     // Prepend to the original bytes, not the lossy text: whatever encoding
     // the rest of the file is in stays exactly as it was.
     let mut body = format!(
         "# easySSH keeps its own connections in {FILE_NAME}, beside this file.\n\
-         Include {FILE_NAME}\n\n"
+         Include {}\n\n",
+        quote_value(&target)
     )
     .into_bytes();
     body.extend_from_slice(&raw);
     write_private(&path, &body)
 }
 
-/// A stable, ssh-safe `Host` alias for a profile.
+/// What the Include line names: just `ez_config` in the default `~/.ssh`,
+/// where ssh looks for relative includes, and the full path anywhere else.
+fn include_target(dir: &Path) -> String {
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let is_default =
+        crate::keys::default_ssh_dir_path().is_some_and(|home| canon(&home) == canon(dir));
+    if is_default {
+        FILE_NAME.to_string()
+    } else {
+        canon(dir).join(FILE_NAME).display().to_string()
+    }
+}
+
 /// Whether a value can go into an ssh config line. Quotes are only written
 /// around values with spaces (`quote_value`), so a `"` would end the value
 /// early, and a line break would start a directive of its own.
@@ -457,7 +526,7 @@ fn safe_value(value: &str) -> bool {
     !value.contains(|c: char| c.is_control() || c == '"')
 }
 
-/// The alias a connection is written under: unique within ez_config, and
+/// A stable, ssh-safe `Host` alias for a profile: unique within ez_config, and
 /// never one the user's own config defines (`reserved`, lowercase), which
 /// would otherwise be overridden for every ssh on the machine. The one
 /// exception is a host adopted from that config: answering to its own alias
