@@ -182,6 +182,16 @@ pub struct Inner {
 }
 
 impl Inner {
+    /// Whether a connection appears in the sidebar, which decides whether the
+    /// background probes test it. Mirrors the front end's filter: a host that
+    /// only comes from the ssh config is hidden while `show_config_hosts` is
+    /// off, unless it is connected. Probing hidden hosts sent handshakes and
+    /// TCP connects to servers the user had chosen not to see, for lamps
+    /// nobody could look at.
+    pub fn is_shown(&self, p: &Profile) -> bool {
+        !p.from_config || self.settings.show_config_hosts || self.sessions.contains_key(&p.id)
+    }
+
     /// The `.ssh` directory the user is focused on, falling back to the
     /// conventional one for this OS.
     pub fn ssh_dir(&self) -> std::path::PathBuf {

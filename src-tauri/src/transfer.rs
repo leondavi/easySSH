@@ -105,7 +105,12 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
     let meta = std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
 
     let file = File::create(out).with_context(|| format!("cannot write {}", out.display()))?;
-    let gz = flate2::write::GzEncoder::new(BufWriter::new(file), flate2::Compression::default());
+    // Level 1: several times faster than the default and only slightly
+    // larger. Packing runs on one core before the first byte is sent, so on
+    // any decent link the default level made compression, not the network,
+    // the bottleneck — and it gains next to nothing on photos, video or
+    // archives, which are already compressed.
+    let gz = flate2::write::GzEncoder::new(BufWriter::new(file), flate2::Compression::fast());
     let mut tar = tar::Builder::new(gz);
     // A symlink inside the folder is sent as a link, not as whatever it points
     // at: following it could pull in a whole other tree, or loop.

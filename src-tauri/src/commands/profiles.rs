@@ -1,0 +1,187 @@
+//! Creating, editing, ordering and deleting saved connections.
+
+use tauri::{AppHandle, State};
+
+use super::err;
+use super::session::disconnect;
+use crate::model::{AuthMethod, Profile};
+use crate::state::AppState;
+use crate::{ezconfig, sshconfig, store};
+
+// ---------------------------------------------------------------- profiles
+
+#[tauri::command]
+pub async fn list_profiles(state: State<'_, AppState>) -> Result<Vec<Profile>, String> {
+    Ok(state.inner.lock().await.profiles.clone())
+}
+
+#[tauri::command]
+pub async fn save_profile(
+    state: State<'_, AppState>,
+    mut profile: Profile,
+) -> Result<Profile, String> {
+    profile.host = profile.host.trim().to_string();
+    profile.username = profile.username.trim().to_string();
+    if profile.host.is_empty() {
+        return Err("a host name or IP address is required".into());
+    }
+    if profile.username.is_empty() {
+        return Err("a user name is required".into());
+    }
+    // Both are written into ez_config, which the user's ssh config includes:
+    // a stray quote or line break would make ssh reject the file — for every
+    // host on the machine, not just this one.
+    if profile
+        .host
+        .contains(|c: char| c.is_whitespace() || c.is_control() || "\"'#".contains(c))
+    {
+        return Err("the host cannot contain spaces, quotes or '#'".into());
+    }
+    if profile
+        .username
+        .contains(|c: char| c.is_control() || c == '"')
+    {
+        return Err("the user name cannot contain quotes or line breaks".into());
+    }
+    if let Some(key) = &profile.key_path {
+        if key.contains(|c: char| c.is_control() || c == '"') {
+            return Err("the key path cannot contain quotes or line breaks".into());
+        }
+    }
+    if profile.auth == AuthMethod::Key && profile.key_path.as_deref().unwrap_or("").is_empty() {
+        return Err("choose a private key, or switch this connection to password".into());
+    }
+    if profile.name.trim().is_empty() {
+        profile.name = profile.host.clone();
+    }
+    if profile.id.is_empty() {
+        profile.id = uuid::Uuid::new_v4().to_string();
+    }
+
+    // Two tunnels on the same local port would make the second one fail at bind time.
+    let mut seen = std::collections::HashSet::new();
+    for t in &profile.tunnels {
+        if !seen.insert(t.local_port) {
+            return Err(format!(
+                "local port {} is used by more than one tunnel in this connection",
+                t.local_port
+            ));
+        }
+        // Refuse it here rather than discovering it in the config file: this
+        // is written as a `LocalForward` line, and one ssh cannot parse stops
+        // ssh reading the whole file — every connection on the machine, not
+        // just this one.
+        if !ezconfig::is_forwardable_host(&t.remote_host) {
+            return Err(format!(
+                "\"{}\" is not an address the server can be asked to reach. \
+                 Give the tunnel \"{}\" a host name or IP as the server sees it \
+                 — \"localhost\", not a full URL.",
+                t.remote_host.trim(),
+                t.name
+            ));
+        }
+    }
+
+    // Editing an entry that came from the ssh config makes it the user's own,
+    // so their changes survive a refresh instead of being rebuilt away.
+    profile.from_config = false;
+    profile.customized = true;
+
+    let mut inner = state.inner.lock().await;
+    match inner.profile_mut(&profile.id) {
+        Some(existing) => *existing = profile.clone(),
+        None => inner.profiles.push(profile.clone()),
+    }
+    inner.persist().map_err(err)?;
+    Ok(profile)
+}
+
+/// The longest name the sidebar will take. Anything longer is a paste gone
+/// wrong, not a name.
+const MAX_NAME: usize = 80;
+
+/// Give a connection a new display name, from the sidebar.
+///
+/// A host read from the ssh config becomes the user's own, as any edit makes
+/// it, and keeps answering to its old alias so `ssh <alias>` still works.
+#[tauri::command]
+pub async fn rename_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    name: String,
+) -> Result<Profile, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("a connection needs a name".into());
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(format!("keep the name under {MAX_NAME} characters"));
+    }
+    if name.contains(|c: char| c.is_control()) {
+        return Err("the name cannot contain line breaks".into());
+    }
+
+    let mut inner = state.inner.lock().await;
+    let profile = inner
+        .profile_mut(&profile_id)
+        .ok_or("that connection no longer exists")?;
+    if profile.name == name {
+        return Ok(profile.clone());
+    }
+    if profile.from_config && profile.config_alias.is_none() {
+        profile.config_alias = Some(profile.name.clone());
+    }
+    profile.name = name;
+    profile.from_config = false;
+    profile.customized = true;
+    let renamed = profile.clone();
+    inner.persist().map_err(err)?;
+    Ok(renamed)
+}
+
+/// Remember the order the user arranged the sidebar in. An empty list goes
+/// back to the automatic order.
+#[tauri::command]
+pub async fn set_profile_order(
+    state: State<'_, AppState>,
+    order: Vec<String>,
+) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    let order: Vec<String> = order
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    let mut inner = state.inner.lock().await;
+    inner.settings.profile_order = order;
+    store::save_settings(&inner.settings).map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<(), String> {
+    {
+        let inner = state.inner.lock().await;
+        if let Some(p) = inner.profile(&profile_id) {
+            if p.from_config {
+                return Err(format!(
+                    "\"{}\" comes from {}. Remove its Host block from that file to stop it appearing here.",
+                    p.name,
+                    sshconfig::config_path_for(&inner.ssh_dir()).display()
+                ));
+            }
+        }
+    }
+
+    // Tear the live session down first so we do not leak listening ports.
+    disconnect(app, state.clone(), profile_id.clone())
+        .await
+        .ok();
+
+    let mut inner = state.inner.lock().await;
+    inner.profiles.retain(|p| p.id != profile_id);
+    inner.persist().map_err(err)?;
+    Ok(())
+}

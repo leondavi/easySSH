@@ -73,8 +73,8 @@ jobs:
           node-version: 22
 
       # The UI has no build step, so a syntax check is what stands in for one.
-      - name: Syntax-check app.js
-        run: node --check ui/app.js
+      - name: Syntax-check the UI scripts
+        run: for f in ui/js/*.js; do node --check "$f" || exit 1; done
 
       # Every $("id") in the JS must exist in the HTML, and every invoke()
       # must name a command the Rust side actually registers.
@@ -84,9 +84,11 @@ jobs:
           import re, pathlib, sys
 
           html = pathlib.Path("ui/index.html").read_text()
-          js   = pathlib.Path("ui/app.js").read_text()
+          # The UI is split across ui/js/*.js, all sharing one global scope.
+          js   = "\n".join(f.read_text() for f in sorted(pathlib.Path("ui/js").glob("*.js")))
           main = pathlib.Path("src-tauri/src/main.rs").read_text()
-          cmds = pathlib.Path("src-tauri/src/commands.rs").read_text()
+          # The commands are split across src-tauri/src/commands/*.rs.
+          cmds = "\n".join(f.read_text() for f in sorted(pathlib.Path("src-tauri/src/commands").glob("*.rs")))
 
           problems = []
 

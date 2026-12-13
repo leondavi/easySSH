@@ -1,0 +1,163 @@
+//! The russh client handler: host key checks against `known_hosts`, and
+//! answering connections the server forwards back for publishing.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use russh::client::{self};
+
+use super::HostKeyPolicy;
+
+/// Host key policy. easySSH uses trust-on-first-use against `~/.ssh/known_hosts`:
+/// an unknown host is accepted and recorded, but a host whose key *changed*
+/// is refused, because that is what a man-in-the-middle looks like.
+pub struct Client {
+    pub(super) host: String,
+    pub(super) port: u16,
+    /// The `known_hosts` file for the `.ssh` location the user has selected.
+    /// russh's convenience helpers assume `~/.ssh/known_hosts`, which would
+    /// disagree with the rest of the app once another location is chosen.
+    pub(super) known_hosts: std::path::PathBuf,
+    pub(super) policy: HostKeyPolicy,
+    /// Filled in during the handshake so the UI can show the fingerprint.
+    pub(super) fingerprint: Arc<Mutex<Option<String>>>,
+    /// Set when we accepted a host we had never seen before.
+    pub(super) first_contact: Arc<AtomicBool>,
+    /// The key the server presented, when it differs from the one recorded
+    /// for it. Kept so the user can be offered exactly this key as the fix.
+    pub(super) changed: Arc<Mutex<Option<russh::keys::PublicKey>>>,
+    /// What to answer connections the server forwards back to us with — the
+    /// file or folder this connection is publishing, if any.
+    pub(super) publish: crate::publish::Slot,
+}
+
+impl client::Handler for Client {
+    type Error = russh::Error;
+
+    /// A program on the server fetched a published URL. The server's remote
+    /// forward hands that connection to us as a channel, and it is answered
+    /// right here — nothing listens on this machine's network.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let shared = self.publish.read().ok().and_then(|slot| slot.clone());
+        match shared {
+            Some(shared) => {
+                reply.accept().await;
+                tokio::spawn(crate::publish::serve(channel.into_stream(), shared));
+            }
+            // Nothing published: dropping the handle refuses the channel, so
+            // the client on the server sees its connection close.
+            None => drop(reply),
+        }
+        Ok(())
+    }
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        // We pin the plain host key. A host presenting a certificate is trusted by
+        // its CA, which is a policy easySSH does not try to second-guess.
+        let server_public_key = match server_public_key {
+            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
+            russh::keys::PublicKeyOrCertificate::Certificate(_) => return Ok(true),
+        };
+        let fp = server_public_key
+            .fingerprint(Default::default())
+            .to_string();
+        if let Ok(mut slot) = self.fingerprint.lock() {
+            *slot = Some(fp);
+        }
+
+        match russh::keys::check_known_hosts_path(
+            &self.host,
+            self.port,
+            server_public_key,
+            &self.known_hosts,
+        ) {
+            // Known and matching.
+            Ok(true) => Ok(true),
+            // Not in known_hosts at all.
+            Ok(false) if self.policy == HostKeyPolicy::RequireKnown => Ok(false),
+            Ok(false) => {
+                // Trust on first use and remember it.
+                self.first_contact.store(true, Ordering::Relaxed);
+                if let Err(e) = russh::keys::known_hosts::learn_known_hosts_path(
+                    &self.host,
+                    self.port,
+                    server_public_key,
+                    &self.known_hosts,
+                ) {
+                    log::warn!("could not record host key in known_hosts: {e}");
+                }
+                Ok(true)
+            }
+            // The host is known under a different key. Refuse: this is the case
+            // worth being loud about. Remember what it presented so the user can
+            // review it and, if the change was legitimate, trust it.
+            Err(russh::keys::Error::KeyChanged { line }) => {
+                log::error!(
+                    "host key for {}:{} does not match known_hosts line {line}",
+                    self.host,
+                    self.port
+                );
+                if let Ok(mut slot) = self.changed.lock() {
+                    *slot = Some(server_public_key.clone());
+                }
+                Ok(false)
+            }
+            Err(e) => {
+                log::error!(
+                    "host key check failed for {}:{} — {e}",
+                    self.host,
+                    self.port
+                );
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// The server presented a different host key from the one `known_hosts` has
+/// for it. Either the server was rebuilt or reinstalled — common with cloud
+/// VMs, which get a fresh key when recreated — or someone is in the middle.
+///
+/// Carried as a typed error so callers can tell it apart from every other
+/// failure and offer the fix instead of a dead end.
+#[derive(Debug, Clone)]
+pub struct HostKeyChanged {
+    pub host: String,
+    pub port: u16,
+    /// The key the server presented this time.
+    pub presented: russh::keys::PublicKey,
+}
+
+impl HostKeyChanged {
+    pub fn fingerprint(&self) -> String {
+        self.presented.fingerprint(Default::default()).to_string()
+    }
+}
+
+impl std::fmt::Display for HostKeyChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the host key for {}:{} has changed — the server now presents {}, \
+             which does not match known_hosts",
+            self.host,
+            self.port,
+            self.fingerprint()
+        )
+    }
+}
+
+impl std::error::Error for HostKeyChanged {}

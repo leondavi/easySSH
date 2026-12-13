@@ -1,0 +1,294 @@
+/* features.css — status LEDs, the disclosure card, and the Files card
+   (send, fetch, share). Loaded last, as it was at the end of the original
+   single stylesheet. */
+
+/* ── status LEDs ──────────────────────────────────────────────────────── */
+
+.led-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 0.5px solid var(--divider);
+}
+
+.led-item { display: flex; align-items: center; gap: 6px; }
+.led-label { font-size: 11.5px; color: var(--text-2); }
+.led-note  { font-size: 11.5px; color: var(--text-3); }
+
+/* A small glowing dot. The glow is what makes it read as a lamp rather than
+   a bullet point, so it is part of the colour, not decoration. */
+.led {
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--led, var(--text-3));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--led, var(--text-3)) 22%, transparent);
+  transition: background 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+.led.green   { --led: var(--green); }
+.led.blue    { --led: var(--blue); }
+.led.red     { --led: var(--red); }
+.led.amber   { --led: var(--orange); }
+/* The restore lamp's "put back and working again". A yellow this bright needs
+   a darker ring than the others or it reads as a smudge on a light background. */
+.led.yellow  { --led: var(--yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 26%, transparent); }
+.led.unknown { --led: var(--text-3); box-shadow: none; opacity: 0.55; }
+
+/* A tunnel that failed keeps pulsing, because an error the user has not seen
+   is worth more attention than a steady red. */
+.led.blink { animation: led-blink 1.05s ease-in-out infinite; }
+@keyframes led-blink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
+
+/* Compact copies in the sidebar rows. */
+.row-leds { display: flex; gap: 5px; flex: none; align-items: center; }
+.row-leds .led {
+  width: 7px; height: 7px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--led, var(--text-3)) 20%, transparent);
+}
+
+
+
+/* A tunnel row's restore lamp sits with the name, so the forward that was
+   rebuilt is the one wearing the mark. */
+.tunnel-name-row { display: flex; align-items: center; gap: 6px; }
+.tunnel-restored {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.tunnel-restored.failed { color: var(--red); }
+
+/* The whole connection is open but carrying nothing. Said in the status card
+   rather than only in a lamp, because it is the answer to "why is my page not
+   loading". */
+.hostkey-note { background: color-mix(in srgb, var(--red) 10%, transparent); }
+.hostkey-note strong { color: var(--red); }
+
+.fp-compare { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 2px; }
+.fp-compare > div { padding: 8px 11px; border-radius: var(--radius); background: var(--bg-inset); }
+.fp-compare .fp-label { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 2px; }
+.fp-compare .mono { font-size: 12px; word-break: break-all; }
+.fp-compare .fp-old .mono { text-decoration: line-through; color: var(--text-3); }
+
+.degraded-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--orange);
+}
+
+/* ── disclosure card ──────────────────────────────────────────────────── */
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: default;
+}
+.disclosure h3 { flex: none; }
+
+.disclosure-chevron {
+  display: flex;
+  flex: none;
+  width: 14px; height: 14px;
+  transition: transform 180ms var(--ease);
+}
+.disclosure-chevron svg {
+  width: 14px; height: 14px;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.disclosure[aria-expanded="true"] .disclosure-chevron { transform: rotate(90deg); }
+
+.auth-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.disclosure-body { display: none; }
+.disclosure[aria-expanded="true"] + .disclosure-body { display: block; }
+
+/* ── files: send, fetch, share ────────────────────────────────────────── */
+
+.files-tabs { margin: 12px 0 4px; }
+
+.files-pane { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+
+.xfer-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 0;
+}
+.xfer-row > label {
+  flex: none; width: 64px;
+  font-size: 12.5px; color: var(--text-2);
+  text-align: right;
+}
+.xfer-row > input { flex: 1; min-width: 0; }
+.xfer-row .btn { flex: none; }
+
+/* A chosen path, shown rather than typed: it came from a dialog. */
+.path-chip {
+  flex: 1; min-width: 0;
+  height: 26px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 10px;
+  color: var(--text);
+  background: var(--bg-inset);
+  border-radius: var(--radius);
+  white-space: nowrap; overflow: hidden;
+}
+/* Truncated from the start, so the file name — not the root — stays in view. */
+.path-chip .path-text {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+  direction: rtl; text-align: left;
+}
+.path-chip.empty { color: var(--text-3); font-family: inherit; font-size: 12px; }
+.path-chip .kind {
+  flex: none; direction: ltr;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em;
+  padding: 1px 5px; border-radius: 4px;
+  color: var(--crab-deep);
+  background: color-mix(in srgb, var(--crab) 14%, transparent);
+}
+
+.xfer-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 6px 0 0 72px;
+}
+.xfer-actions .field-hint { margin: 0; }
+
+/* Progress: the crab's gloss, with a sheen that travels while work is under
+   way and an indeterminate sweep when the size is not known yet. */
+.progress {
+  display: flex; align-items: center; gap: 10px;
+  margin: 10px 0 2px 72px;
+}
+.progress-track {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--bg-inset);
+}
+.progress-fill {
+  position: absolute; inset: 0 auto 0 0;
+  width: 0%;
+  border-radius: 6px;
+  background: var(--crab-gloss);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--crab) 55%, transparent);
+  transition: width 160ms var(--ease);
+}
+.progress-fill::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
+  transform: translateX(-100%);
+  animation: sheen 1.3s ease-in-out infinite;
+}
+.progress.indeterminate .progress-fill {
+  width: 34%;
+  animation: sweep 1.2s var(--ease) infinite;
+}
+@keyframes sheen { to { transform: translateX(100%); } }
+@keyframes sweep {
+  from { left: -34%; }
+  to   { left: 100%; }
+}
+.progress-label {
+  flex: none; min-width: 120px;
+  font-size: 11.5px; color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Share by link. */
+.share-head {
+  display: flex; align-items: center; gap: 10px;
+  margin: 8px 0 6px 72px;
+}
+.share-state { font-size: 12.5px; font-weight: 600; }
+.share-expiry {
+  margin-left: auto;
+  font-size: 11.5px; color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.copy-row {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 0 72px;
+  padding: 4px 4px 4px 10px;
+  background: var(--bg-inset);
+  border-radius: var(--radius);
+}
+.copy-label {
+  flex: none; width: 40px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+  color: var(--text-3);
+  text-transform: uppercase;
+}
+.copy-value {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text);
+}
+.copy-row.live { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 40%, transparent); }
+
+.share-actions {
+  display: flex; justify-content: flex-end; gap: 6px;
+  margin: 8px 0 0 72px;
+}
+
+.files-note { margin: 10px 0 0 72px; }
+
+/* Remote folder browser. */
+.remote-path { display: flex; gap: 6px; margin-bottom: 8px; }
+.remote-path input { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+
+.remote-list {
+  height: 42vh;
+  overflow-y: auto;
+  border-radius: var(--radius-lg);
+  background: var(--bg-inset);
+  padding: 4px;
+}
+.remote-entry {
+  display: flex; align-items: center; gap: 9px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+}
+.remote-entry:hover { background: var(--bg-hover); }
+.remote-entry.picked {
+  background: color-mix(in srgb, var(--crab) 16%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--crab) 40%, transparent);
+}
+.remote-entry svg { width: 14px; height: 14px; flex: none; }
+.remote-entry.dir svg { fill: var(--crab); }
+.remote-entry.file svg { fill: var(--text-3); }
+.remote-entry .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.remote-entry.hidden-file .name { color: var(--text-3); }
+.remote-empty { padding: 18px; text-align: center; color: var(--text-3); font-size: 12px; }
+
+.sheet-toolbar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }

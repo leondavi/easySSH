@@ -12,6 +12,9 @@ use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 
 pub const PASSWORD: &str = "correct-horse";
+/// A password the server never answers: its session goes silent mid-login, the
+/// way a server stuck in PAM or behind a half-open socket does.
+pub const STALL_PASSWORD: &str = "never-answers";
 
 /// A forward to this host is refused, as the server would refuse one to a
 /// target that is down.
@@ -38,6 +41,9 @@ impl Handler for Server {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if password == STALL_PASSWORD {
+            std::future::pending::<()>().await;
+        }
         if password == PASSWORD {
             Ok(Auth::Accept)
         } else {
@@ -51,8 +57,9 @@ impl Handler for Server {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        public_key: &ssh_key::PublicKey,
+        verified: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
+        let public_key = verified.public_key;
         let trusted = self
             .accept_key
             .as_ref()
@@ -271,6 +278,10 @@ pub async fn start_trusting(key: ssh_key::PublicKey) -> KeyServer {
         .expect("host key");
     let config = Arc::new(russh::server::Config {
         keys: vec![host_key],
+        // russh's default holds every rejection for a second; that would
+        // make each refused key or password eat half the client's login
+        // deadline under test.
+        auth_rejection_time: std::time::Duration::from_millis(20),
         ..Default::default()
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -422,6 +433,10 @@ async fn start_with(shell: Option<std::path::PathBuf>) -> u16 {
         .expect("host key");
     let config = Arc::new(russh::server::Config {
         keys: vec![key],
+        // russh's default holds every rejection for a second; that would
+        // make each refused key or password eat half the client's login
+        // deadline under test.
+        auth_rejection_time: std::time::Duration::from_millis(20),
         ..Default::default()
     });
 

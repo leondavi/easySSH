@@ -4,7 +4,12 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>easySSH</title>
-<link rel="stylesheet" href="styles.css" />
+<!-- Stylesheets, in cascade order: later files may override earlier ones. -->
+<link rel="stylesheet" href="css/base.css" />
+<link rel="stylesheet" href="css/layout.css" />
+<link rel="stylesheet" href="css/controls.css" />
+<link rel="stylesheet" href="css/sheets.css" />
+<link rel="stylesheet" href="css/features.css" />
 </head>
 <body>
 
@@ -354,6 +359,17 @@
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
 
-<script src="app.js"></script>
+<!-- Classic scripts sharing one global scope, in dependency order: each may
+     use what the files above it define at load time. core.js first, the
+     backend event listeners and boot (events.js) last. -->
+<script src="js/core.js"></script>
+<script src="js/sidebar.js"></script>
+<script src="js/detail.js"></script>
+<script src="js/connection.js"></script>
+<script src="js/tunnels.js"></script>
+<script src="js/dialogs.js"></script>
+<script src="js/wiring.js"></script>
+<script src="js/files.js"></script>
+<script src="js/events.js"></script>
 </body>
 </html>
