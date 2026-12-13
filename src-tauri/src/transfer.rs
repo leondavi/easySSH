@@ -90,6 +90,14 @@ pub fn remote_path(p: &str) -> String {
 
 // ------------------------------------------------------------ local archives
 
+/// The name the server's `basename` gives a remote path, when it can be told
+/// from here: `None` for `~`, `.`, `..` and the like, which only the server
+/// can resolve.
+fn expected_name(remote: &str) -> Option<String> {
+    let last = remote.trim().trim_end_matches('/').rsplit('/').next()?;
+    (!last.is_empty() && !matches!(last, "~" | "." | "..")).then(|| last.to_string())
+}
+
 /// The name a path is known by at the far end: its last component.
 fn leaf_name(path: &Path) -> Result<String> {
     path.file_name()
@@ -132,13 +140,35 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
 
 /// Unpack a `.tar.gz` into `dest`, returning the top-level names it held.
 ///
-/// Relies on `tar`'s own guard against entries that would land outside
-/// `dest` — `../` components and absolute paths are refused, which matters
-/// here because the archive came from a machine this one does not control.
-pub fn unpack(archive: &Path, dest: &Path) -> Result<Vec<String>> {
+/// The archive comes from a machine this one does not control, so it is held
+/// to what was asked for before anything is written:
+///
+/// * it must hold exactly one top-level entry — the file or folder fetched —
+///   and, when `expected` is given, under that name. Without this a hostile
+///   or compromised server answering "fetch `logs`" could add `.zshrc` or
+///   `.ssh/authorized_keys` beside it, and with overwriting on, replace the
+///   user's own when the destination is their home folder;
+/// * `tar`'s own guard refuses entries that would land outside `dest` (`../`
+///   components, absolute paths, writing through a symlink).
+pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec<String>> {
+    let names = top_level_names(archive)?;
+    match names.as_slice() {
+        [only] if expected.is_none_or(|want| want == only) => {}
+        [only] => {
+            return Err(anyhow!(
+                "the server sent {only:?} instead of {:?}; nothing was saved",
+                expected.unwrap_or_default()
+            ))
+        }
+        _ => {
+            return Err(anyhow!(
+                "the server sent {} items instead of the one asked for; nothing was saved",
+                names.len()
+            ))
+        }
+    }
     std::fs::create_dir_all(dest).with_context(|| format!("cannot create {}", dest.display()))?;
 
-    let names = top_level_names(archive)?;
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
     tar.set_preserve_permissions(true);
@@ -204,7 +234,7 @@ async fn finish(channel: &mut russh::ChannelReadHalf) -> Finished {
     let mut code = None;
     while let Some(msg) = channel.wait().await {
         match msg {
-            ChannelMsg::ExtendedData { ref data, ext: 1 } => stderr.extend_from_slice(data),
+            ChannelMsg::ExtendedData { ref data, ext: 1 } => keep_tail(&mut stderr, data),
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
             _ => {}
         }
@@ -212,6 +242,21 @@ async fn finish(channel: &mut russh::ChannelReadHalf) -> Finished {
     Finished {
         code,
         stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+    }
+}
+
+/// Most stderr kept from a transfer's remote script.
+const STDERR_KEPT: usize = 64 * 1024;
+
+/// Append to a stderr buffer, keeping only its last `STDERR_KEPT` bytes.
+///
+/// The tail is what matters — the error that ended the script, or the `pwd`
+/// that `send` reads from the last line — and a server that writes stderr
+/// without end must not be able to grow this until the app runs out of memory.
+fn keep_tail(buf: &mut Vec<u8>, data: &[u8]) {
+    buf.extend_from_slice(data);
+    if buf.len() > STDERR_KEPT {
+        buf.drain(..buf.len() - STDERR_KEPT);
     }
 }
 
@@ -377,7 +422,7 @@ pub async fn receive(
                     total: None,
                 });
             }
-            ChannelMsg::ExtendedData { ref data, ext: 1 } => stderr.extend_from_slice(data),
+            ChannelMsg::ExtendedData { ref data, ext: 1 } => keep_tail(&mut stderr, data),
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
             _ => {}
         }
@@ -399,7 +444,8 @@ pub async fn receive(
         total: Some(got),
     });
     let (src, dest) = (archive.0.clone(), local_dir.to_path_buf());
-    let names = tokio::task::spawn_blocking(move || unpack(&src, &dest))
+    let expected = expected_name(remote);
+    let names = tokio::task::spawn_blocking(move || unpack(&src, &dest, expected.as_deref()))
         .await
         .map_err(|e| anyhow!("unpacking was interrupted: {e}"))??;
 
@@ -622,7 +668,7 @@ mod tests {
         assert!(pack(&src, &archive).unwrap() > 0);
 
         let dest = root.join("unpacked");
-        let names = unpack(&archive, &dest).unwrap();
+        let names = unpack(&archive, &dest, Some("project")).unwrap();
         assert_eq!(names, vec!["project".to_string()]);
         assert_eq!(
             std::fs::read_to_string(dest.join("project/readme.txt")).unwrap(),
@@ -642,7 +688,7 @@ mod tests {
         let archive = root.join("out.tar.gz");
         pack(&src, &archive).unwrap();
 
-        let names = unpack(&archive, &root.join("dest")).unwrap();
+        let names = unpack(&archive, &root.join("dest"), Some("notes.md")).unwrap();
         assert_eq!(names, vec!["notes.md".to_string()]);
         assert_eq!(
             std::fs::read_to_string(root.join("dest/notes.md")).unwrap(),
@@ -675,10 +721,56 @@ mod tests {
         }
 
         let dest = root.join("dest");
-        let _ = unpack(&archive, &dest);
+        let _ = unpack(&archive, &dest, None);
         assert!(
             !root.join("escaped.txt").exists(),
             "an entry was written outside the destination"
         );
+    }
+
+    /// Build a `.tar.gz` holding one small file per name.
+    fn archive_of(path: &Path, names: &[&str]) {
+        let gz =
+            flate2::write::GzEncoder::new(File::create(path).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for name in names {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(5);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &b"pwned"[..]).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    /// A server answering "fetch logs" must not be able to slip other files
+    /// in beside it — a `.zshrc` dropped into the user's home, say.
+    #[test]
+    fn extra_entries_from_the_server_are_refused() {
+        let root = scratch("extra");
+        let archive = root.join("extra.tar.gz");
+        archive_of(&archive, &["logs", ".zshrc"]);
+        let dest = root.join("dest");
+        let err = unpack(&archive, &dest, Some("logs")).unwrap_err();
+        assert!(err.to_string().contains("2 items"), "{err}");
+        assert!(!dest.join(".zshrc").exists() && !dest.join("logs").exists());
+    }
+
+    #[test]
+    fn an_entry_under_another_name_is_refused() {
+        let root = scratch("renamed");
+        let archive = root.join("renamed.tar.gz");
+        archive_of(&archive, &[".bashrc"]);
+        let dest = root.join("dest");
+        assert!(unpack(&archive, &dest, Some("logs")).is_err());
+        assert!(!dest.join(".bashrc").exists());
+    }
+
+    #[test]
+    fn the_expected_name_follows_basename() {
+        assert_eq!(expected_name("/var/log/app/").as_deref(), Some("app"));
+        assert_eq!(expected_name("notes.md").as_deref(), Some("notes.md"));
+        assert_eq!(expected_name("~/x").as_deref(), Some("x"));
+        assert_eq!(expected_name("~"), None);
+        assert_eq!(expected_name("."), None);
     }
 }

@@ -65,11 +65,23 @@ impl client::Handler for Client {
         &mut self,
         server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        // We pin the plain host key. A host presenting a certificate is trusted by
-        // its CA, which is a policy easySSH does not try to second-guess.
+        // We pin the plain host key. A host certificate is refused: trusting
+        // one means checking it was signed by a CA the user listed with
+        // `@cert-authority` in known_hosts, which easySSH does not do — and
+        // accepting any certificate unchecked would let anyone in the middle
+        // present a self-signed one and be believed. russh does not offer
+        // certificate host key algorithms unless asked to, so this only guards
+        // against that being switched on later.
         let server_public_key = match server_public_key {
             russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
-            russh::keys::PublicKeyOrCertificate::Certificate(_) => return Ok(true),
+            russh::keys::PublicKeyOrCertificate::Certificate(_) => {
+                log::warn!(
+                    "{}:{} presented a host certificate; refusing it, as no CA is checked",
+                    self.host,
+                    self.port
+                );
+                return Ok(false);
+            }
         };
         let fp = server_public_key
             .fingerprint(Default::default())

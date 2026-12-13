@@ -1,6 +1,8 @@
 //! Running commands on a connected server: one-off commands with bounded
 //! output, installing our public key, and describing the remote system.
 
+use std::time::Duration;
+
 use anyhow::{anyhow, Result};
 use russh::client::Handle;
 use russh::ChannelMsg;
@@ -11,9 +13,20 @@ use super::{Client, Output};
 const OK_MARKER: &str = "__EASYSSH_OK__";
 const PRESENT_MARKER: &str = "__EASYSSH_ALREADY_PRESENT__";
 
-/// Run one command on the remote and collect its output.
+/// Most output `exec` collects. Generous for a directory listing, and a cap
+/// all the same: a server streaming output without end would otherwise grow
+/// the buffer until the app runs out of memory.
+const EXEC_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// How long `exec` waits for a command to finish. A host whose login shell
+/// blocks (a `ForceCommand` menu, a prompt in `.bashrc`) would otherwise hold
+/// the caller until the session's one-hour inactivity timeout.
+const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Run one of easySSH's own commands on the remote and collect its output,
+/// within `EXEC_MAX_BYTES` and `EXEC_TIMEOUT`.
 pub async fn exec(handle: &Handle<Client>, command: &str) -> Result<Output> {
-    exec_limited(handle, command, usize::MAX, None).await
+    exec_limited(handle, command, EXEC_MAX_BYTES, Some(EXEC_TIMEOUT)).await
 }
 
 /// Like [`exec`], for commands typed by the user: output beyond `max_bytes`
@@ -25,7 +38,7 @@ pub async fn exec_limited(
     handle: &Handle<Client>,
     command: &str,
     max_bytes: usize,
-    timeout: Option<std::time::Duration>,
+    timeout: Option<Duration>,
 ) -> Result<Output> {
     let mut channel = handle.channel_open_session().await?;
     channel.exec(true, command).await?;
@@ -226,7 +239,10 @@ pub(super) fn sanitize_public_key(line: &str) -> Result<String> {
 
 /// Ask the remote for a one-line description of itself, for the session header.
 pub async fn describe_remote(handle: &Handle<Client>) -> String {
-    match exec(handle, "uname -sr 2>/dev/null || ver").await {
+    // Runs on every connect, which waits for it: a one-line answer, quickly,
+    // or "connected".
+    let quick = Some(Duration::from_secs(10));
+    match exec_limited(handle, "uname -sr 2>/dev/null || ver", 64 * 1024, quick).await {
         Ok(out) => {
             let s = out.combined();
             let line = s.lines().next().unwrap_or("").trim();

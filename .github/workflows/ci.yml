@@ -13,6 +13,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only token for every job: they check out, build and upload artifacts,
+# none of which writes to the repository. Without this the token gets the
+# repository's default scopes, which a compromised action could misuse.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

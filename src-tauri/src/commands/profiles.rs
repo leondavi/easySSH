@@ -43,6 +43,11 @@ pub async fn save_profile(
     {
         return Err("the user name cannot contain quotes or line breaks".into());
     }
+    // A leading `-` would make either one read as an ssh option on the
+    // command line easySSH builds for the terminal.
+    if profile.host.starts_with('-') || profile.username.starts_with('-') {
+        return Err("the host and user name cannot start with '-'".into());
+    }
     if let Some(key) = &profile.key_path {
         if key.contains(|c: char| c.is_control() || c == '"') {
             return Err("the key path cannot contain quotes or line breaks".into());
