@@ -13,7 +13,7 @@ use crate::{ezconfig, sshconfig};
 
 #[tauri::command]
 pub async fn list_profiles(state: State<'_, AppState>) -> Result<Vec<Profile>, String> {
-    Ok(state.inner.lock().await.profiles.clone())
+    Ok(state.inner.lock().await.listed_profiles())
 }
 
 #[tauri::command]
@@ -171,19 +171,21 @@ pub async fn set_profile_order(
         .filter(|id| seen.insert(id.clone()))
         .take(MAX_ORDER)
         .collect();
-    let mut inner = state.inner.lock().await;
-    inner.layout.order = order;
-    inner.layout.sort = SortMode::Custom;
-    inner.persist().map_err(err)
+    state.inner.lock().await.change_and_persist(|inner| {
+        inner.layout.order = order;
+        inner.layout.sort = SortMode::Custom;
+        Ok(())
+    })
 }
 
 /// Choose how the sidebar sorts. The custom order is kept while another sort
 /// is in use, so switching back restores it.
 #[tauri::command]
 pub async fn set_sort_mode(state: State<'_, AppState>, sort: SortMode) -> Result<(), String> {
-    let mut inner = state.inner.lock().await;
-    inner.layout.sort = sort;
-    inner.persist().map_err(err)
+    state.inner.lock().await.change_and_persist(|inner| {
+        inner.layout.sort = sort;
+        Ok(())
+    })
 }
 
 /// How the sidebar is arranged for the focused `.ssh` location.

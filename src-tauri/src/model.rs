@@ -316,6 +316,12 @@ pub struct SidebarLayout {
     /// whose ids are stable for a given location.
     #[serde(default)]
     pub order: Vec<String>,
+    /// Groups of hosts read from the user's ssh config, by profile id.
+    /// Kept here rather than by copying those hosts into ez_config: a copy
+    /// would be included first and take over `ssh <alias>` for the whole
+    /// machine, which filing a host in a group must never do.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub config_groups: std::collections::BTreeMap<String, String>,
 }
 
 /// `serde` needs a function to default a `bool` to true.

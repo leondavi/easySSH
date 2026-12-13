@@ -79,7 +79,7 @@ fn the_include_line_keeps_a_non_utf8_config_intact() {
         after.ends_with(original),
         "the user's config was not preserved"
     );
-    assert!(String::from_utf8_lossy(&after).contains("Include ez_config"));
+    assert!(has_include(&String::from_utf8_lossy(&after)));
 }
 
 #[cfg(unix)]
@@ -97,9 +97,7 @@ fn the_include_line_is_written_through_a_symlinked_config() {
         .unwrap()
         .file_type()
         .is_symlink());
-    assert!(fs::read_to_string(&real)
-        .unwrap()
-        .contains("Include ez_config"));
+    assert!(has_include(&fs::read_to_string(&real).unwrap()));
 }
 
 #[test]
@@ -119,6 +117,7 @@ fn a_layout_alone_touches_neither_ez_config_nor_the_users_config() {
     let layout = SidebarLayout {
         sort: crate::model::SortMode::Name,
         order: vec!["cfg-a".into()],
+        ..Default::default()
     };
     save(&dir, &[], &layout).unwrap();
 
@@ -138,6 +137,7 @@ fn the_layout_is_saved_beside_the_connections() {
     let layout = SidebarLayout {
         sort: crate::model::SortMode::Recent,
         order: vec!["x".into()],
+        ..Default::default()
     };
     let p = profile("serv", "10.0.0.4");
     save(&dir, std::slice::from_ref(&p), &layout).unwrap();
@@ -250,7 +250,7 @@ fn the_users_config_gains_one_include_and_keeps_its_content() {
 
     let text = fs::read_to_string(dir.join("config")).unwrap();
     assert_eq!(
-        text.matches("Include ez_config").count(),
+        text.lines().filter(|l| is_include_line(l)).count(),
         1,
         "the include must not accumulate: {text}"
     );
@@ -439,4 +439,122 @@ fn a_new_connection_does_not_shadow_the_users_own_host() {
     save(&dir, &[adopted], &SidebarLayout::default()).unwrap();
     let text = fs::read_to_string(path_for(&dir)).unwrap();
     assert!(text.contains("Host work\n"), "{text}");
+}
+
+/// An `Include` line naming ez_config, relative or in full.
+fn is_include_line(line: &str) -> bool {
+    line.starts_with("Include ") && line.trim_end().trim_matches('"').ends_with("ez_config")
+}
+
+fn has_include(text: &str) -> bool {
+    text.lines().any(is_include_line)
+}
+
+/// Found in review: ssh resolves a relative Include against ~/.ssh, so in
+/// any other folder the line must name that folder's own ez_config.
+#[test]
+fn an_added_folder_includes_its_own_ez_config_by_full_path() {
+    let dir = tmpdir("abs-include");
+    fs::write(dir.join("config"), "Host mine\n    HostName example.com\n").unwrap();
+    save(&dir, &[profile("a", "1.1.1.1")], &SidebarLayout::default()).unwrap();
+    let text = fs::read_to_string(dir.join("config")).unwrap();
+    let want = fs::canonicalize(&dir).unwrap().join("ez_config");
+    assert!(
+        text.lines().any(
+            |l| l.trim_matches('"') == format!("Include {}", want.display())
+                || l == format!("Include \"{}\"", want.display())
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.lines().any(|l| l.trim() == "Include ez_config"),
+        "{text}"
+    );
+}
+
+/// The relative line an earlier version wrote in such a folder is pointed
+/// at the folder's own file, not left beside a second Include.
+#[test]
+fn an_old_relative_include_in_an_added_folder_is_corrected() {
+    let dir = tmpdir("fix-include");
+    fs::write(
+        dir.join("config"),
+        "# easySSH keeps its own connections in ez_config, beside this file.\nInclude ez_config\n\nHost mine\n",
+    )
+    .unwrap();
+    ensure_include(&dir).unwrap();
+    let text = fs::read_to_string(dir.join("config")).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| is_include_line(l)).count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        !text.lines().any(|l| l.trim() == "Include ez_config"),
+        "{text}"
+    );
+    assert!(text.contains("Host mine"));
+}
+
+/// Found in review: sorting chmod-ed the folder to 0700 on every save.
+#[cfg(unix)]
+#[test]
+fn saving_leaves_an_existing_folders_permissions_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmpdir("perms");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
+    let layout = SidebarLayout {
+        sort: crate::model::SortMode::Name,
+        order: Vec::new(),
+        ..Default::default()
+    };
+    save(&dir, &[], &layout).unwrap();
+    let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o750, "got {mode:o}");
+}
+
+/// Found in review: an ez_config that exists but cannot be read loaded as
+/// empty, and the next save wrote the empty list over it.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_ez_config_is_never_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmpdir("unreadable");
+    save(
+        &dir,
+        &[profile("keep", "1.1.1.1")],
+        &SidebarLayout::default(),
+    )
+    .unwrap();
+    let before = fs::read_to_string(path_for(&dir)).unwrap();
+    fs::set_permissions(path_for(&dir), fs::Permissions::from_mode(0o000)).unwrap();
+    // Running as root reads anything; the guard cannot be observed then.
+    if fs::File::open(path_for(&dir)).is_ok() {
+        return;
+    }
+    let err = save(&dir, &[], &SidebarLayout::default()).unwrap_err();
+    assert!(err.to_string().contains("cannot be read"), "{err}");
+    fs::set_permissions(path_for(&dir), fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(path_for(&dir)).unwrap(), before);
+}
+
+/// A host from the ssh config is grouped in the layout, without a Host
+/// block of its own; once adopted, its group moves onto its entry.
+#[test]
+fn a_config_hosts_group_lives_in_the_layout_until_it_is_adopted() {
+    let dir = tmpdir("cfg-group");
+    let mut layout = SidebarLayout::default();
+    layout.config_groups.insert("cfg-1".into(), "prod".into());
+    let mut host = profile("web", "10.0.0.9");
+    host.id = "cfg-1".into();
+    host.from_config = true;
+
+    save(&dir, std::slice::from_ref(&host), &layout).unwrap();
+    assert!(!path_for(&dir).exists(), "no Host block for a config host");
+    assert_eq!(load_layout(&dir).config_groups["cfg-1"], "prod");
+
+    host.from_config = false; // adopted by an edit
+    save(&dir, std::slice::from_ref(&host), &layout).unwrap();
+    assert_eq!(load(&dir)[0].group.as_deref(), Some("prod"));
+    assert!(load_layout(&dir).config_groups.is_empty());
 }

@@ -40,6 +40,8 @@ function rowLamps(p) {
 }
 
 let lampTip = null;
+/** The connection whose card is open, so a re-render can put it back. */
+let lampTipFor = null;
 
 /** Open the card for connection `id` beside its lamps. Built fresh each
  *  time, so it always shows the current state. */
@@ -64,6 +66,7 @@ function showLampTip(anchor, id) {
           h("div", { class: "lamp-about", text: x.about })));
     }));
   document.body.append(lampTip);
+  lampTipFor = id;
 
   // To the right of the sidebar if there is room, otherwise to the left;
   // vertically centred on the row and kept inside the window.
@@ -86,7 +89,25 @@ function markLamp(key) {
 function hideLampTip() {
   lampTip?.remove();
   lampTip = null;
+  lampTipFor = null;
 }
+
+/** After the sidebar is rebuilt, reopen the card on the new row for the
+ *  same connection. Found in review: the status poll rebuilds the list
+ *  every few seconds while a tunnel is busy, and the card used to vanish
+ *  while it was being read. */
+function restoreLampTip(id) {
+  if (!id) return;
+  const lamps = $("profile-list").querySelector(`li[data-id="${CSS.escape(id)}"] .row-leds`);
+  if (lamps?.offsetParent) showLampTip(lamps, id);
+}
+
+// A row rebuilt under a still pointer never gets `mouseenter`, so it would
+// never get `mouseleave` either: close the card on any movement away from
+// the lamps instead.
+document.addEventListener("mousemove", (e) => {
+  if (lampTip && !e.target.closest?.(".row-leds")) hideLampTip();
+});
 
 window.addEventListener("blur", hideLampTip);
 document.addEventListener("pointerdown", hideLampTip, true);

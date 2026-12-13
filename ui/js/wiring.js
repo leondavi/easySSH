@@ -175,6 +175,8 @@ $("copy-ssh-btn").addEventListener("click", () => {
 });
 
 $("open-terminals-btn").addEventListener("click", () => openTerminals(pickedIds()));
+$("copy-picked-btn").addEventListener("click", () => copySshCommands(pickedIds()));
+$("group-picked-btn").addEventListener("click", () => groupSheet(pickedIds()));
 $("clear-selection-btn").addEventListener("click", clearPicked);
 
 $("copy-target-btn").addEventListener("click", () => {

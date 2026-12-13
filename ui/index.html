@@ -63,11 +63,23 @@
 
     <!-- Shown while several connections are chosen (⌘/Ctrl-click, ⇧-click). -->
     <div id="selection-bar" class="selection-bar" hidden>
-      <span id="selection-count" class="selection-count"></span>
-      <button id="open-terminals-btn" class="btn btn-primary btn-small">Open Terminals</button>
-      <button id="clear-selection-btn" class="btn btn-plain btn-small" title="Clear the selection (Esc)" aria-label="Clear the selection">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-      </button>
+      <div class="selection-head">
+        <span class="selection-badge" id="selection-count-badge"></span>
+        <span id="selection-count" class="selection-count"></span>
+        <button id="clear-selection-btn" class="selection-clear" title="Clear the selection (Esc)">Clear</button>
+      </div>
+      <div class="selection-actions">
+        <button id="open-terminals-btn" class="btn btn-primary btn-small selection-main">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>
+          <span id="open-terminals-label">Open Terminals</span>
+        </button>
+        <button id="copy-picked-btn" class="icon-btn" title="Copy their ssh commands, one per line" aria-label="Copy their ssh commands">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>
+        </button>
+        <button id="group-picked-btn" class="icon-btn" title="Put them in a group…" aria-label="Put them in a group">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5Z"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="sidebar-config">

@@ -208,6 +208,47 @@ impl Inner {
         crate::ezconfig::save(&self.ssh_dir(), &self.profiles, &self.layout)
     }
 
+    /// Make a change and save it, or leave nothing changed. Found in review:
+    /// commands changed the in-memory list or layout before saving, so a
+    /// save that failed (and that the UI rolled back) came back on the next
+    /// reload, and was written by the next save that worked.
+    pub fn change_and_persist<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (profiles, layout) = (self.profiles.clone(), self.layout.clone());
+        let undo = |inner: &mut Self| {
+            inner.profiles = profiles;
+            inner.layout = layout;
+        };
+        match change(self) {
+            Ok(value) => match self.persist() {
+                Ok(()) => Ok(value),
+                Err(e) => {
+                    undo(self);
+                    Err(e.to_string())
+                }
+            },
+            Err(e) => {
+                undo(self);
+                Err(e)
+            }
+        }
+    }
+
+    /// The connections as the UI should see them: a host from the ssh
+    /// config shows the group kept for it in the layout (see
+    /// `SidebarLayout::config_groups`).
+    pub fn listed_profiles(&self) -> Vec<Profile> {
+        let mut out = self.profiles.clone();
+        for p in &mut out {
+            if p.group.is_none() {
+                p.group = self.layout.config_groups.get(&p.id).cloned();
+            }
+        }
+        out
+    }
+
     /// Load the sidebar layout of the focused location. A location without
     /// one takes the order 1.6.7 kept in the app's settings, once: the
     /// setting is then cleared, so choosing the automatic order later is not
@@ -907,5 +948,29 @@ mod tests {
         inner.persist().unwrap();
         assert!(!inner.load_layout());
         assert!(inner.layout.order.is_empty());
+    }
+
+    /// Found in review: a change whose save failed stayed in memory, came
+    /// back on the next reload and was written by the next save. It is now
+    /// undone when the save fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_that_cannot_be_saved_is_undone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = config_dir("rollback", "");
+        let mut inner = inner_for(&dir, Vec::new());
+        let ez = dir.join("ez_config");
+        std::fs::write(&ez, "").unwrap();
+        std::fs::set_permissions(&ez, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&ez).is_ok() {
+            return; // running as root reads anything
+        }
+        let result = inner.change_and_persist(|i| {
+            i.layout.sort = crate::model::SortMode::Name;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(inner.layout.sort, crate::model::SortMode::Custom);
+        std::fs::set_permissions(&ez, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 }

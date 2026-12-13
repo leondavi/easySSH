@@ -69,7 +69,9 @@ function renderSelection() {
   if (state.picked.size < 2) state.picked.clear();
   const n = pickedIds().length;
   $("selection-bar").hidden = n < 2;
-  $("selection-count").textContent = `${n} selected`;
+  $("selection-count-badge").textContent = String(n);
+  $("selection-count").textContent = "connections selected";
+  $("open-terminals-label").textContent = `Open ${n} Terminals`;
   $("terminal-label").textContent = n > 1 ? `${n} Terminals` : "Terminal";
   $("terminal-btn").title = n > 1
     ? `Open a terminal for each of the ${n} selected connections`
@@ -123,7 +125,7 @@ function openPickedMenu(x, y) {
   const ids = pickedIds();
   const names = ids.map((id) => state.profiles.find((p) => p.id === id)?.name).filter(Boolean);
   popupMenu(x, y, null, { name: `${ids.length} connections`, sub: names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") }, [
-    { label: `Open ${ids.length} Terminals`, glyph: GLYPH.command, action: () => openTerminals(ids) },
+    { label: `Open ${ids.length} Terminals`, glyph: GLYPH.terminal, action: () => openTerminals(ids) },
     { label: `Copy ${ids.length} SSH Commands`, glyph: GLYPH.copy, action: () => copySshCommands(ids) },
     "sep",
     { label: `Add ${ids.length} to Group…`, glyph: GLYPH.group, action: () => groupSheet(ids) },
