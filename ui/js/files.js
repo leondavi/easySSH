@@ -119,7 +119,9 @@ function tickShare() {
   const m = Math.floor(left / 60), s = String(left % 60).padStart(2, "0");
   el.textContent = left ? `New link in ${m}:${s}` : "Renewing…";
 }
-setInterval(tickShare, 1000);
+// Nothing to update while the window is hidden; the next tick after it is
+// shown again catches up, at most a second later.
+setInterval(() => { if (!document.hidden) tickShare(); }, 1000);
 
 async function pickLocal(kind, title, startIn) {
   return invoke("pick_local_path", { kind, title, startIn: startIn || null });

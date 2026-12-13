@@ -311,6 +311,18 @@ pub fn save(dir: &Path, profiles: &[Profile]) -> io::Result<()> {
     let owned: Vec<&Profile> = profiles.iter().filter(|p| !p.from_config).collect();
 
     let mut used: HashSet<String> = HashSet::new();
+    // ez_config is included first, so an alias here wins over the user's own
+    // `Host` block of the same name for every ssh on the machine. Their
+    // aliases are reserved (`unique_alias` explains the one exception).
+    let reserved: HashSet<String> =
+        crate::sshconfig::parse_config(&crate::sshconfig::config_path_for(dir))
+            .map(|hosts| {
+                hosts
+                    .into_iter()
+                    .map(|h| h.alias.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
     let mut body = String::from(
         "# easySSH connections.\n\
          #\n\
@@ -323,7 +335,20 @@ pub fn save(dir: &Path, profiles: &[Profile]) -> io::Result<()> {
     let mut metas: Vec<Meta> = Vec::new();
 
     for p in &owned {
-        let alias = unique_alias(p, &mut used);
+        // Checked here as well as where the values come in: this is the one
+        // place every writer passes through, and a value ssh cannot parse
+        // stops it reading the file, so every connection on the machine
+        // breaks, not just this one. Without a host or user the block cannot
+        // be written at all; it is left out, as an unsafe tunnel is below.
+        if !safe_value(&p.host) || !safe_value(&p.username) {
+            log::warn!(
+                "connection {:?} has a host or user ssh could not parse; leaving it out of {}",
+                p.name,
+                FILE_NAME
+            );
+            continue;
+        }
+        let alias = unique_alias(p, &mut used, &reserved);
 
         body.push_str(&format!("\nHost {alias}\n"));
         body.push_str(&format!("    HostName {}\n", quote_value(&p.host)));
@@ -332,7 +357,16 @@ pub fn save(dir: &Path, profiles: &[Profile]) -> io::Result<()> {
             body.push_str(&format!("    Port {}\n", p.port));
         }
         if p.auth == AuthMethod::Key {
-            if let Some(key) = &p.key_path {
+            if let Some(key) = p.key_path.as_ref().filter(|k| {
+                let ok = safe_value(k);
+                if !ok {
+                    log::warn!(
+                        "key path for {:?} could not be written safely; left out",
+                        p.name
+                    );
+                }
+                ok
+            }) {
                 body.push_str(&format!("    IdentityFile {}\n", quote_value(key)));
                 // Without this ssh offers every agent key first and can hit
                 // MaxAuthTries before it ever gets to this one.
@@ -448,7 +482,23 @@ pub fn ensure_include(dir: &Path) -> io::Result<()> {
 }
 
 /// A stable, ssh-safe `Host` alias for a profile.
-fn unique_alias(profile: &Profile, used: &mut HashSet<String>) -> String {
+/// Whether a value can go into an ssh config line. Quotes are only written
+/// around values with spaces (`quote_value`), so a `"` would end the value
+/// early, and a line break would start a directive of its own.
+fn safe_value(value: &str) -> bool {
+    !value.contains(|c: char| c.is_control() || c == '"')
+}
+
+/// The alias a connection is written under: unique within ez_config, and
+/// never one the user's own config defines (`reserved`, lowercase), which
+/// would otherwise be overridden for every ssh on the machine. The one
+/// exception is a host adopted from that config: answering to its own alias
+/// is the point of adopting it.
+fn unique_alias(
+    profile: &Profile,
+    used: &mut HashSet<String>,
+    reserved: &HashSet<String>,
+) -> String {
     // Prefer the alias this connection already answers to, so importing a host
     // from the user's config and then editing it does not rename it.
     let preferred = profile
@@ -473,12 +523,18 @@ fn unique_alias(profile: &Profile, used: &mut HashSet<String>) -> String {
         base = format!("ez-{id}");
     }
 
+    let adopted = profile.config_alias.as_deref().map(str::to_ascii_lowercase);
+    let taken = |alias: &str, used: &HashSet<String>| {
+        let lower = alias.to_ascii_lowercase();
+        used.contains(&lower) || (reserved.contains(&lower) && adopted.as_deref() != Some(&lower))
+    };
     let mut alias = base.clone();
     let mut n = 2;
-    while !used.insert(alias.to_ascii_lowercase()) {
+    while taken(&alias, used) {
         alias = format!("{base}-{n}");
         n += 1;
     }
+    used.insert(alias.to_ascii_lowercase());
     alias
 }
 
@@ -600,7 +656,7 @@ mod tests {
         let mut p = profile("שרת", "10.0.0.1");
         p.config_alias = None;
         p.id = "a-b-c".into();
-        let alias = unique_alias(&p, &mut HashSet::new());
+        let alias = unique_alias(&p, &mut HashSet::new(), &HashSet::new());
         assert_eq!(alias, "ez-abc");
     }
 
@@ -790,5 +846,47 @@ mod tests {
             parse_forward("127.0.0.1:4200 localhost:4200"),
             Some((4200, "localhost".to_string(), 4200))
         );
+    }
+
+    /// Found in review: only save_profile checked values, and other writers
+    /// (a key path from setup_key_auth) reached this file unchecked. A line
+    /// break would have started a directive of its own, `Match exec` say.
+    #[test]
+    fn a_value_ssh_cannot_parse_never_reaches_the_file() {
+        let dir = tmpdir("unsafe");
+        let mut bad_key = profile("serv", "10.0.0.4");
+        bad_key.key_path = Some("/tmp/k\nMatch exec \"touch /tmp/pwned\"".into());
+        let mut bad_host = profile("other", "10.0.0.5\nProxyCommand evil");
+        bad_host.auth = AuthMethod::Password;
+        save(&dir, &[bad_key, bad_host]).unwrap();
+
+        let text = fs::read_to_string(path_for(&dir)).unwrap();
+        assert!(
+            !text.contains("Match") && !text.contains("ProxyCommand"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Host serv\n"),
+            "the safe parts are still written: {text}"
+        );
+        assert!(!text.contains("IdentityFile"), "{text}");
+    }
+
+    /// Found in review: ez_config is included first, so a connection named
+    /// like one of the user's own hosts overrode it for every ssh.
+    #[test]
+    fn a_new_connection_does_not_shadow_the_users_own_host() {
+        let dir = tmpdir("shadow");
+        fs::write(dir.join("config"), "Host work\n    HostName 10.9.9.9\n").unwrap();
+        save(&dir, &[profile("work", "10.0.0.4")]).unwrap();
+        let text = fs::read_to_string(path_for(&dir)).unwrap();
+        assert!(text.contains("Host work-2\n"), "{text}");
+
+        // A host adopted from that config keeps answering to its alias.
+        let mut adopted = profile("work", "10.9.9.9");
+        adopted.config_alias = Some("work".into());
+        save(&dir, &[adopted]).unwrap();
+        let text = fs::read_to_string(path_for(&dir)).unwrap();
+        assert!(text.contains("Host work\n"), "{text}");
     }
 }

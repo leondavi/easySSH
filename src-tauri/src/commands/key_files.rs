@@ -174,6 +174,11 @@ pub async fn setup_key_auth(
     // Use the key the user picked; otherwise fall back to easySSH's own key,
     // generating it if this is the first time.
     let key = match key_path {
+        // The path is written into ez_config, so it is held to what
+        // save_profile accepts (ezconfig checks again when writing).
+        Some(p) if p.contains(|c: char| c.is_control() || c == '"') => {
+            return Err("the key path cannot contain quotes or line breaks".into())
+        }
         Some(p) if !p.is_empty() => keys::inspect_path(&p).map_err(anyhow_err)?,
         _ => {
             let dir = state.inner.lock().await.ssh_dir();
