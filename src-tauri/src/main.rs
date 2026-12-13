@@ -322,7 +322,7 @@ fn load_connections(settings: &model::Settings) -> Vec<Profile> {
                 profiles.push(old);
             }
         }
-        match ezconfig::save(&dir, &profiles) {
+        match ezconfig::save(&dir, &profiles, &ezconfig::load_layout(&dir)) {
             Ok(()) => store::remove_legacy_profiles(),
             Err(e) => eprintln!(
                 "easySSH: could not write {}: {e} — profiles.json is kept for the next start",
@@ -380,6 +380,12 @@ fn main() {
             commands::set_show_config_hosts,
             commands::rename_profile,
             commands::set_profile_order,
+            commands::set_sort_mode,
+            commands::add_ssh_location,
+            commands::remove_ssh_location,
+            commands::sidebar_layout,
+            commands::set_profile_group,
+            commands::rename_group,
             commands::app_version,
             commands::restore_tunnels,
             commands::detect_passwordless,

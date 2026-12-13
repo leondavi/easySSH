@@ -12,6 +12,7 @@ use crate::state::AppState;
 
 mod desktop;
 mod files;
+mod groups;
 mod key_files;
 mod known_hosts;
 mod profiles;
@@ -23,6 +24,7 @@ mod tunnels;
 
 pub use desktop::*;
 pub use files::*;
+pub use groups::*;
 pub use key_files::*;
 pub use known_hosts::*;
 pub use profiles::*;

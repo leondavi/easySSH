@@ -63,6 +63,7 @@ async fn rig(tag: &str) -> Rig {
         from_config: false,
         config_alias: None,
         customized: true,
+        group: None,
     };
 
     // The live session goes through the proxy.

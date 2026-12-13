@@ -144,6 +144,7 @@ pub fn describe(dir: &Path, label: &str, scope: &str, is_default: bool) -> SshLo
         host_count,
         is_default,
         scope: scope.to_string(),
+        added: false,
     }
 }
 
