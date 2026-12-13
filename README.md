@@ -166,6 +166,32 @@ how all your servers are doing without clicking into any of them.
 | **Tunnels** | at least one is up | — | — | all down, or **blinking** on an error | no tunnels yet |
 | **Restore** | tunnels never dropped | — | dropped and put back | couldn't be put back | not connected |
 
+In the sidebar each kind of light sits in its own column, so you can scan
+straight down the list. Hover a row's lights for a card that names each one,
+says what it measures and what it shows right now.
+
+### Keeps a long list tidy
+
+- **Groups.** Right-click a connection and choose *Add to Group…*, or set
+  *Group* when editing it. Groups fold away with a click, show how many
+  connections they hold, and light up green while one of them is connected.
+  Rename, reorder or ungroup one from its own right-click menu.
+- **Sort or arrange.** The button beside *Connections* sorts by name, host or
+  most recently used, with groups first. *Custom* is your own order: drag a
+  connection or a whole group, use its menu, or press ⌥↑ / ⌥↓.
+- **Saved with your connections.** Groups, the sort and your order are kept in
+  `ez_config.json` beside `ez_config`, so they travel with that `.ssh` folder.
+  Your own ssh config never sees them.
+- **Several at once.** ⌘-click (Ctrl-click on Windows and Linux) to pick more
+  than one connection, or ⇧-click for a range. **Terminal** then opens one
+  terminal per connection, and right-click offers the same, plus grouping them
+  all at once.
+- **Copy, quickly.** The copy button beside `user@host` in the title copies
+  it; **Copy SSH** beside **Terminal** copies the exact command the Terminal
+  button runs. Both are in a connection's right-click menu too, and ⌘C / ⇧⌘C
+  copy them for the selected connection.
+- **Make room.** Drag the sidebar's edge to widen it; double-click to reset.
+
 ### Opens your server's web apps in your browser
 
 A web tunnel connects a port on your computer to an address that **your
@@ -289,6 +315,9 @@ A few things you'll notice:
 - **Pick a config.** The picker at the bottom of the sidebar lists every
   `.ssh` folder easySSH found, with how many keys and hosts each has. Your
   choice is remembered.
+- **Add a folder of your own** with the **+** beside the picker: any folder
+  holding an ssh config, such as one per project. **−** takes it off the list
+  again; nothing on disk changes.
 - **Hide config hosts** by unticking *Show hosts from this config*, if you'd
   rather see only the connections easySSH owns.
 - **Add to Config** writes a `Host` block for a connection, so `ssh myserver`
