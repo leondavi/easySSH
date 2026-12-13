@@ -7,18 +7,20 @@
 //! usable as plain `ssh <alias>` from any terminal.
 //!
 //! The handful of things OpenSSH has no directive for (our profile id, the
-//! colour swatch, whether we installed the key, tunnel names and schemes) live
-//! in a sidecar `ez_config.json` next to it, keyed by alias.
+//! colour swatch, the group, whether we installed the key, tunnel names and
+//! schemes), and how the sidebar is arranged, live in a sidecar
+//! `ez_config.json` next to it (see `sidecar`).
 
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-use crate::model::{AuthMethod, Profile, Tunnel};
+use crate::model::{AuthMethod, Profile, SidebarLayout, Tunnel};
 use crate::sshconfig::quote_value;
+
+mod sidecar;
+use sidecar::Meta;
 
 /// The managed config file's name. Also used to keep it out of the host list
 /// parsed from the user's own config, which `Include`s it.
@@ -29,60 +31,18 @@ pub fn path_for(dir: &Path) -> PathBuf {
 }
 
 pub fn meta_path_for(dir: &Path) -> PathBuf {
-    dir.join("ez_config.json")
+    sidecar::path_for(dir)
+}
+
+/// How the sidebar is arranged for this `.ssh` location.
+pub fn load_layout(dir: &Path) -> SidebarLayout {
+    sidecar::load(dir).1
 }
 
 /// Is this the file easySSH manages? Compared by name so an `Include` written
 /// as `ez_config`, `~/.ssh/ez_config` or an absolute path all match.
 pub fn is_managed(path: &Path) -> bool {
     path.file_name().map(|n| n == FILE_NAME).unwrap_or(false)
-}
-
-// ───────────────────────────────────────────────────────────── sidecar
-
-/// Everything about a connection that an ssh config cannot express.
-#[derive(Serialize, Deserialize, Clone)]
-struct Meta {
-    alias: String,
-    id: String,
-    name: String,
-    #[serde(default)]
-    auth: AuthMethod,
-    #[serde(default)]
-    color: Option<String>,
-    #[serde(default)]
-    key_installed: bool,
-    #[serde(default)]
-    last_connected: Option<u64>,
-    #[serde(default)]
-    config_alias: Option<String>,
-    /// Tunnels, with the names, schemes and auto-start flags that the
-    /// `LocalForward` lines in `ez_config` cannot carry.
-    #[serde(default)]
-    tunnels: Vec<Tunnel>,
-}
-
-fn load_meta(dir: &Path) -> Vec<Meta> {
-    let path = meta_path_for(dir);
-    let Ok(raw) = fs::read(&path) else {
-        return Vec::new();
-    };
-    serde_json::from_slice(&raw).unwrap_or_else(|e| {
-        // The next save rewrites this file from what was understood, which
-        // would make the loss of names, tunnels and colours permanent. Keep
-        // the original beside it so it can still be recovered by hand.
-        let backup = PathBuf::from(format!("{}.bak", path.display()));
-        let kept = fs::copy(&path, &backup).is_ok();
-        log::warn!(
-            "ez_config.json is not readable ({e}); falling back to the config file alone{}",
-            if kept {
-                format!(" — the original is kept as {}", backup.display())
-            } else {
-                String::new()
-            }
-        );
-        Vec::new()
-    })
 }
 
 // ───────────────────────────────────────────────────────────── reading
@@ -218,7 +178,7 @@ pub fn aliases(dir: &Path) -> Vec<String> {
 
 /// Every connection easySSH owns in this `.ssh` directory.
 pub fn load(dir: &Path) -> Vec<Profile> {
-    let metas = load_meta(dir);
+    let (metas, _) = sidecar::load(dir);
     let entries = parse(&path_for(dir));
 
     entries
@@ -256,6 +216,7 @@ pub fn load(dir: &Path) -> Vec<Profile> {
                 // Everything in this file is the user's own by definition:
                 // it only gets here because they saved or imported it.
                 customized: true,
+                group: meta.and_then(|m| m.group.clone()),
             }
         })
         .collect()
@@ -301,13 +262,13 @@ fn local_user() -> String {
 
 // ───────────────────────────────────────────────────────────── writing
 
-/// Write every owned connection to `ez_config` and its sidecar, and make sure
-/// the user's config pulls the file in.
+/// Write every owned connection to `ez_config`, and them and the sidebar
+/// `layout` to its sidecar, and make sure the user's config pulls the file in.
 ///
 /// Config-derived entries are left out: they are rebuilt from the user's own
 /// config each time, and copying them here would shadow the file they came
 /// from — deleting their `Host` block would no longer remove them.
-pub fn save(dir: &Path, profiles: &[Profile]) -> io::Result<()> {
+pub fn save(dir: &Path, profiles: &[Profile], layout: &SidebarLayout) -> io::Result<()> {
     let owned: Vec<&Profile> = profiles.iter().filter(|p| !p.from_config).collect();
 
     let mut used: HashSet<String> = HashSet::new();
@@ -404,15 +365,22 @@ pub fn save(dir: &Path, profiles: &[Profile]) -> io::Result<()> {
             last_connected: p.last_connected,
             config_alias: p.config_alias.clone(),
             tunnels: p.tunnels.clone(),
+            group: p.group.clone(),
         });
     }
 
     crate::keys::ensure_dir(dir).map_err(|e| io::Error::other(e.to_string()))?;
-    write_private(&path_for(dir), &body)?;
-    let json = serde_json::to_string_pretty(&metas)
+    let json = sidecar::render(&metas, layout)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    // Someone who only sorts the hosts from their own ssh config has no
+    // connections for ez_config to hold. Creating it then would also add an
+    // Include line to their config, an edit they never asked for, so only
+    // the sidecar is written until there is something to include.
+    if !owned.is_empty() || path_for(dir).exists() {
+        write_private(&path_for(dir), &body)?;
+        ensure_include(dir)?;
+    }
     write_private(&meta_path_for(dir), &json)?;
-    ensure_include(dir)?;
     Ok(())
 }
 
@@ -539,354 +507,4 @@ fn unique_alias(
 }
 
 #[cfg(test)]
-mod tests {
-
-    use super::*;
-
-    fn profile(name: &str, host: &str) -> Profile {
-        Profile {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: name.into(),
-            host: host.into(),
-            port: 22,
-            username: "david".into(),
-            auth: AuthMethod::Key,
-            key_path: Some("/home/david/.ssh/id_ed25519".into()),
-            tunnels: Vec::new(),
-            last_connected: None,
-            color: None,
-            key_installed: false,
-            from_config: false,
-            config_alias: None,
-            customized: true,
-        }
-    }
-
-    fn tunnel(local: u16, remote: u16) -> Tunnel {
-        Tunnel {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: "cells".into(),
-            local_port: local,
-            remote_host: "localhost".into(),
-            remote_port: remote,
-            auto_start: true,
-            scheme: "https".into(),
-        }
-    }
-
-    fn tmpdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("easyssh-ez-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    /// A Windows user name and key path with spaces must be quoted, or ssh
-    /// rejects ez_config — and with it the user's whole config.
-    #[test]
-    fn values_with_spaces_are_quoted_and_read_back() {
-        let dir = tmpdir("spaces");
-        let mut p = profile("work", "10.0.0.5");
-        p.username = "John Doe".into();
-        p.key_path = Some(r"C:\Users\John Doe\.ssh\id_ed25519".into());
-        save(&dir, std::slice::from_ref(&p)).unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("User \"John Doe\""), "{text}");
-        assert!(
-            text.contains(r#"IdentityFile "C:\Users\John Doe\.ssh\id_ed25519""#),
-            "{text}"
-        );
-
-        let back = load(&dir);
-        assert_eq!(back[0].username, "John Doe");
-        assert_eq!(back[0].key_path, p.key_path);
-    }
-
-    /// The Include line is prepended to the user's config byte for byte —
-    /// never by replacing a file that did not read as UTF-8.
-    #[test]
-    fn the_include_line_keeps_a_non_utf8_config_intact() {
-        let dir = tmpdir("latin1");
-        let config = crate::sshconfig::config_path_for(&dir);
-        let original: &[u8] = b"# caf\xe9\nHost box\n    HostName 10.0.0.9\n";
-        fs::write(&config, original).unwrap();
-
-        ensure_include(&dir).unwrap();
-
-        let after = fs::read(&config).unwrap();
-        assert!(
-            after.ends_with(original),
-            "the user's config was not preserved"
-        );
-        assert!(String::from_utf8_lossy(&after).contains("Include ez_config"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_include_line_is_written_through_a_symlinked_config() {
-        let dir = tmpdir("symlink");
-        let real = dir.join("dotfiles-config");
-        fs::write(&real, "Host box\n").unwrap();
-        let config = crate::sshconfig::config_path_for(&dir);
-        std::os::unix::fs::symlink(&real, &config).unwrap();
-
-        ensure_include(&dir).unwrap();
-
-        assert!(fs::symlink_metadata(&config)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert!(fs::read_to_string(&real)
-            .unwrap()
-            .contains("Include ez_config"));
-    }
-
-    #[test]
-    fn an_unreadable_sidecar_is_kept_as_a_backup() {
-        let dir = tmpdir("badmeta");
-        fs::write(meta_path_for(&dir), "{ not json").unwrap();
-        assert!(load_meta(&dir).is_empty());
-        let backup = PathBuf::from(format!("{}.bak", meta_path_for(&dir).display()));
-        assert_eq!(fs::read_to_string(backup).unwrap(), "{ not json");
-    }
-
-    #[test]
-    fn a_short_dashed_id_does_not_panic_the_alias() {
-        let mut p = profile("שרת", "10.0.0.1");
-        p.config_alias = None;
-        p.id = "a-b-c".into();
-        let alias = unique_alias(&p, &mut HashSet::new(), &HashSet::new());
-        assert_eq!(alias, "ez-abc");
-    }
-
-    #[test]
-    fn a_saved_connection_comes_back_whole() {
-        let dir = tmpdir("roundtrip");
-        let mut p = profile("cells models serv", "35.188.133.141");
-        p.port = 2222;
-        p.key_installed = true;
-        p.last_connected = Some(42);
-        p.tunnels.push(tunnel(4000, 4000));
-
-        save(&dir, std::slice::from_ref(&p)).unwrap();
-        let back = load(&dir);
-
-        assert_eq!(back.len(), 1);
-        let got = &back[0];
-        assert_eq!(got.id, p.id);
-        assert_eq!(got.name, "cells models serv");
-        assert_eq!(got.host, "35.188.133.141");
-        assert_eq!(got.port, 2222);
-        assert_eq!(got.username, "david");
-        assert_eq!(got.key_path, p.key_path);
-        assert!(got.key_installed);
-        assert_eq!(got.last_connected, Some(42));
-        // The tunnel keeps the parts a LocalForward line cannot carry.
-        assert_eq!(got.tunnels.len(), 1);
-        assert_eq!(got.tunnels[0].id, p.tunnels[0].id);
-        assert_eq!(got.tunnels[0].scheme, "https");
-        assert!(got.tunnels[0].auto_start);
-    }
-
-    #[test]
-    fn the_managed_file_is_real_ssh_config() {
-        let dir = tmpdir("syntax");
-        let mut p = profile("serv", "10.0.0.4");
-        p.tunnels.push(tunnel(4000, 4000));
-        save(&dir, &[p]).unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("Host serv\n"), "{text}");
-        assert!(text.contains("    HostName 10.0.0.4\n"), "{text}");
-        assert!(text.contains("    User david\n"), "{text}");
-        assert!(
-            !text.contains("Port 22"),
-            "the default port is noise: {text}"
-        );
-        assert!(
-            text.contains("    LocalForward 127.0.0.1:4000 localhost:4000\n"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn the_users_config_gains_one_include_and_keeps_its_content() {
-        let dir = tmpdir("include");
-        fs::write(dir.join("config"), "Host mine\n    HostName example.com\n").unwrap();
-
-        save(&dir, &[profile("a", "1.1.1.1")]).unwrap();
-        save(&dir, &[profile("a", "1.1.1.1"), profile("b", "2.2.2.2")]).unwrap();
-
-        let text = fs::read_to_string(dir.join("config")).unwrap();
-        assert_eq!(
-            text.matches("Include ez_config").count(),
-            1,
-            "the include must not accumulate: {text}"
-        );
-        assert!(
-            text.contains("Host mine"),
-            "the user's own hosts survive: {text}"
-        );
-        // And it comes before any Host block, or it would apply to that host only.
-        assert!(text.find("Include").unwrap() < text.find("Host mine").unwrap());
-    }
-
-    #[test]
-    fn two_connections_with_the_same_name_get_distinct_aliases() {
-        let dir = tmpdir("aliases");
-        save(
-            &dir,
-            &[profile("serv", "1.1.1.1"), profile("serv", "2.2.2.2")],
-        )
-        .unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("Host serv\n"), "{text}");
-        assert!(text.contains("Host serv-2\n"), "{text}");
-        assert_eq!(load(&dir).len(), 2);
-    }
-
-    #[test]
-    fn a_forward_added_by_hand_shows_up_as_a_tunnel() {
-        let dir = tmpdir("handedit");
-        save(&dir, &[profile("serv", "1.1.1.1")]).unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        fs::write(
-            path_for(&dir),
-            format!("{text}    LocalForward 9000 127.0.0.1:9000\n"),
-        )
-        .unwrap();
-
-        let back = load(&dir);
-        assert_eq!(back[0].tunnels.len(), 1);
-        assert_eq!(back[0].tunnels[0].local_port, 9000);
-        assert_eq!(back[0].tunnels[0].remote_host, "127.0.0.1");
-    }
-
-    #[test]
-    fn our_own_hosts_do_not_come_back_as_config_hosts() {
-        let dir = tmpdir("noecho");
-        fs::write(dir.join("config"), "Host mine\n    HostName example.com\n").unwrap();
-        save(&dir, &[profile("serv", "1.1.1.1")]).unwrap();
-
-        // The config now includes ez_config, so a parser that followed it would
-        // list `serv` a second time as a host merely defined in the config.
-        let hosts = crate::sshconfig::parse_config(&dir.join("config")).unwrap();
-        let aliases: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
-        assert_eq!(
-            aliases,
-            ["mine"],
-            "easySSH's own hosts must not be re-listed"
-        );
-    }
-
-    #[test]
-    fn config_derived_entries_are_not_written() {
-        let dir = tmpdir("derived");
-        let mut derived = profile("from-config", "3.3.3.3");
-        derived.from_config = true;
-        save(&dir, &[profile("owned", "1.1.1.1"), derived]).unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("Host owned"));
-        assert!(!text.contains("from-config"), "{text}");
-    }
-
-    /// The failure this guards against is not a broken tunnel but a broken
-    /// machine: ssh stops reading the file, so every connection on it fails.
-    #[test]
-    fn a_url_is_not_an_address_ssh_can_forward_to() {
-        assert!(!is_forwardable_host("http://localhost:4200/access"));
-        assert!(!is_forwardable_host("localhost:4200"));
-        assert!(!is_forwardable_host("with space"));
-        assert!(!is_forwardable_host("has/slash"));
-        assert!(!is_forwardable_host("trailing#comment"));
-        assert!(!is_forwardable_host(""));
-    }
-
-    #[test]
-    fn plain_hosts_and_bracketed_ipv6_are_forwardable() {
-        for host in ["localhost", "10.0.0.4", "db-1.internal", "srv_2", "[::1]"] {
-            assert!(is_forwardable_host(host), "{host}");
-        }
-    }
-
-    /// A forward that would take ssh's whole config down is left out, and the
-    /// connection it belongs to is still written.
-    #[test]
-    fn a_tunnel_ssh_could_not_parse_is_left_out_of_the_file() {
-        let dir = tmpdir("badforward");
-        let mut p = profile("dash", "34.135.236.0");
-        let mut bad = tunnel(4200, 4200);
-        bad.remote_host = "http://localhost:4200/access".into();
-        p.tunnels = vec![bad, tunnel(4300, 4300)];
-
-        save(&dir, &[p]).unwrap();
-        let text = std::fs::read_to_string(path_for(&dir)).unwrap();
-
-        assert!(!text.contains("http://"), "{text}");
-        assert!(
-            text.contains("LocalForward 127.0.0.1:4300 localhost:4300"),
-            "{text}"
-        );
-        assert!(
-            text.contains("HostName"),
-            "the connection survives:\n{text}"
-        );
-    }
-
-    /// And a line like that already in the file is not read back into a
-    /// tunnel, which would only write it out again.
-    #[test]
-    fn a_forward_ssh_would_reject_is_not_read_back() {
-        assert!(parse_forward("127.0.0.1:4200 http://localhost:4200/access:4200").is_none());
-        assert_eq!(
-            parse_forward("127.0.0.1:4200 localhost:4200"),
-            Some((4200, "localhost".to_string(), 4200))
-        );
-    }
-
-    /// Found in review: only save_profile checked values, and other writers
-    /// (a key path from setup_key_auth) reached this file unchecked. A line
-    /// break would have started a directive of its own, `Match exec` say.
-    #[test]
-    fn a_value_ssh_cannot_parse_never_reaches_the_file() {
-        let dir = tmpdir("unsafe");
-        let mut bad_key = profile("serv", "10.0.0.4");
-        bad_key.key_path = Some("/tmp/k\nMatch exec \"touch /tmp/pwned\"".into());
-        let mut bad_host = profile("other", "10.0.0.5\nProxyCommand evil");
-        bad_host.auth = AuthMethod::Password;
-        save(&dir, &[bad_key, bad_host]).unwrap();
-
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(
-            !text.contains("Match") && !text.contains("ProxyCommand"),
-            "{text}"
-        );
-        assert!(
-            text.contains("Host serv\n"),
-            "the safe parts are still written: {text}"
-        );
-        assert!(!text.contains("IdentityFile"), "{text}");
-    }
-
-    /// Found in review: ez_config is included first, so a connection named
-    /// like one of the user's own hosts overrode it for every ssh.
-    #[test]
-    fn a_new_connection_does_not_shadow_the_users_own_host() {
-        let dir = tmpdir("shadow");
-        fs::write(dir.join("config"), "Host work\n    HostName 10.9.9.9\n").unwrap();
-        save(&dir, &[profile("work", "10.0.0.4")]).unwrap();
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("Host work-2\n"), "{text}");
-
-        // A host adopted from that config keeps answering to its alias.
-        let mut adopted = profile("work", "10.9.9.9");
-        adopted.config_alias = Some("work".into());
-        save(&dir, &[adopted]).unwrap();
-        let text = fs::read_to_string(path_for(&dir)).unwrap();
-        assert!(text.contains("Host work\n"), "{text}");
-    }
-}
+mod tests;

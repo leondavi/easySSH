@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="css/controls.css" />
 <link rel="stylesheet" href="css/sheets.css" />
 <link rel="stylesheet" href="css/features.css" />
+<link rel="stylesheet" href="css/sidebar.css" />
 </head>
 <body>
 
@@ -17,6 +18,8 @@
 
   <!-- ───────────────────────────── sidebar ───────────────────────────── -->
   <aside class="sidebar" data-tauri-drag-region>
+    <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
+         aria-label="Resize the sidebar" tabindex="0" title="Drag to resize · double-click to reset"></div>
     <!-- The app's own title bar: the window has no OS one, and the header on
          the right belongs to whichever connection is selected. Right-aligned
          so it clears the macOS traffic lights sitting over this corner. -->
@@ -40,14 +43,46 @@
     </div>
 
     <div class="sidebar-scroll">
-      <div class="section-label">Connections</div>
+      <div class="section-label section-row">
+        <span>Connections</span>
+        <button id="sort-btn" class="sort-btn" aria-haspopup="menu">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3v10M2.5 11l2 2 2-2M11.5 13V3M9.5 5l2-2 2 2"/></svg>
+          <span id="sort-label">Custom</span>
+        </button>
+      </div>
       <ul id="profile-list" class="profile-list"></ul>
       <p id="sidebar-empty" class="sidebar-empty">No connections yet.</p>
+      <!-- Shown until dismissed: the list's hidden powers, said once. -->
+      <div id="sidebar-tip" class="sidebar-tip" hidden>
+        <span id="sidebar-tip-text"></span>
+        <button id="dismiss-tip-btn" class="tip-close" title="Got it" aria-label="Dismiss the tip">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Shown while several connections are chosen (⌘/Ctrl-click, ⇧-click). -->
+    <div id="selection-bar" class="selection-bar" hidden>
+      <span id="selection-count" class="selection-count"></span>
+      <button id="open-terminals-btn" class="btn btn-primary btn-small">Open Terminals</button>
+      <button id="clear-selection-btn" class="btn btn-plain btn-small" title="Clear the selection (Esc)" aria-label="Clear the selection">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+      </button>
     </div>
 
     <div class="sidebar-config">
       <label for="ssh-location">SSH configuration</label>
-      <select id="ssh-location"></select>
+      <div class="location-row">
+        <select id="ssh-location"></select>
+        <button id="add-location-btn" class="icon-btn" title="Add a folder that holds an ssh config…"
+                aria-label="Add an SSH configuration folder">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        </button>
+        <button id="remove-location-btn" class="icon-btn" hidden title="Remove this folder from the list (nothing on disk changes)"
+                aria-label="Remove this SSH configuration folder">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+        </button>
+      </div>
       <label class="checkbox location-toggle">
         <input type="checkbox" id="show-config-hosts" checked />
         <span>Show hosts from this config</span>
@@ -74,13 +109,21 @@
     <header class="titlebar" data-tauri-drag-region>
       <div class="titlebar-info" data-tauri-drag-region>
         <h1 id="title">easySSH</h1>
-        <p id="subtitle"></p>
+        <p id="subtitle"><span id="subtitle-text"></span><button id="copy-target-btn"
+            class="copy-chip" hidden title="Copy user@host" aria-label="Copy user@host">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>
+          </button></p>
       </div>
       <div class="titlebar-actions">
+        <!-- Copies exactly what the Terminal button would run. -->
+        <button id="copy-ssh-btn" class="btn" hidden title="Copy the ssh command to the clipboard">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>
+          <span id="copy-ssh-label">Copy SSH</span>
+        </button>
         <div class="split-btn" id="terminal-more-wrap" hidden>
           <button id="terminal-btn" class="split-main">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>
-            Terminal
+            <span id="terminal-label">Terminal</span>
           </button>
           <button id="terminal-more" class="split-more" title="Choose the terminal app"
                   aria-haspopup="menu" aria-expanded="false" aria-controls="terminal-menu">
@@ -194,11 +237,14 @@
           <input type="checkbox" id="auto-restore" checked />
           <span>Rebuild tunnels automatically when the connection drops</span>
         </label>
-        <p class="card-sub">A forward keeps listening on this machine even after the SSH
+        <details class="more-info">
+          <summary>How this works</summary>
+          <p>A forward keeps listening on this machine even after the SSH
           connection behind it dies, so the switch stays on while nothing gets through.
           easySSH checks for that and puts the connection back. The lamp beside each
           tunnel says whether it has ever had to: green never, yellow restored,
           red could not be.</p>
+        </details>
       </div>
 
       <div class="card" id="files-card">
@@ -307,9 +353,12 @@
           <input type="checkbox" id="term-tunnels" />
           <span>Also open this connection's tunnels in the terminal session</span>
         </label>
-        <p class="card-sub">Off by default: easySSH forwards these ports itself, and a
-          terminal that binds them too leaves whichever starts second reporting the
-          port as busy. Any tunnel already running here is left out of the command.</p>
+        <details class="more-info">
+          <summary>Why this is off by default</summary>
+          <p>easySSH forwards these ports itself, and a terminal that binds them too
+          leaves whichever starts second reporting the port as busy. Any tunnel
+          already running here is left out of the command.</p>
+        </details>
 
         <div class="run-row">
           <input id="run-input" type="text" placeholder="Run a command on the server…" spellcheck="false" />
@@ -364,6 +413,10 @@
      backend event listeners and boot (events.js) last. -->
 <script src="js/core.js"></script>
 <script src="js/sidebar.js"></script>
+<script src="js/groups.js"></script>
+<script src="js/reorder.js"></script>
+<script src="js/lamps.js"></script>
+<script src="js/selection.js"></script>
 <script src="js/detail.js"></script>
 <script src="js/connection.js"></script>
 <script src="js/tunnels.js"></script>

@@ -195,6 +195,7 @@ mod tests {
             from_config: false,
             config_alias: None,
             customized: true,
+            group: None,
         }
     }
 

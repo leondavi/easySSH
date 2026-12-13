@@ -6,7 +6,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::model::{
-    ProbeStatus, Profile, RestoreState, SessionStatus, Settings, Tunnel, TunnelStatus,
+    ProbeStatus, Profile, RestoreState, SessionStatus, Settings, SidebarLayout, Tunnel,
+    TunnelStatus,
 };
 use crate::ssh::Session;
 use crate::tunnels::RunningTunnel;
@@ -179,6 +180,9 @@ pub struct Inner {
     /// Connections whose server presented a changed host key, with the key it
     /// presented — the one the user is offered to trust in its place.
     pub host_key_changes: HashMap<String, crate::ssh::HostKeyChanged>,
+    /// How the sidebar is arranged for the focused `.ssh` location. Saved in
+    /// that location's `ez_config.json` with its connections.
+    pub layout: SidebarLayout,
 }
 
 impl Inner {
@@ -198,9 +202,32 @@ impl Inner {
         ssh_dir_for(&self.settings)
     }
 
-    /// Write the connections easySSH owns to `ez_config` in that directory.
+    /// Write the connections easySSH owns, and the sidebar layout, to
+    /// `ez_config` and its sidecar in that directory.
     pub fn persist(&self) -> std::io::Result<()> {
-        crate::ezconfig::save(&self.ssh_dir(), &self.profiles)
+        crate::ezconfig::save(&self.ssh_dir(), &self.profiles, &self.layout)
+    }
+
+    /// Load the sidebar layout of the focused location. A location without
+    /// one takes the order 1.6.7 kept in the app's settings, once: the
+    /// setting is then cleared, so choosing the automatic order later is not
+    /// undone by the next start.
+    ///
+    /// Returns true when the settings changed and need saving; the caller
+    /// saves them, which keeps this free of the app's real settings file.
+    #[must_use]
+    pub fn load_layout(&mut self) -> bool {
+        self.layout = crate::ezconfig::load_layout(&self.ssh_dir());
+        if !self.layout.order.is_empty() || self.settings.profile_order.is_empty() {
+            return false;
+        }
+        self.layout.order = std::mem::take(&mut self.settings.profile_order);
+        if self.persist().is_ok() {
+            return true;
+        }
+        // Put it back: the move is retried on the next start.
+        self.settings.profile_order = self.layout.order.clone();
+        false
     }
 
     /// Remember that this connection's server presented a changed host key,
@@ -318,6 +345,7 @@ impl Inner {
                 from_config: true,
                 config_alias: Some(host.alias),
                 customized: false,
+                group: None,
             });
         }
     }
@@ -406,10 +434,14 @@ impl AppState {
             settings,
             probes: HashMap::new(),
             host_key_changes: HashMap::new(),
+            layout: SidebarLayout::default(),
         };
         // Populate the config-derived connections before the window opens, so
         // the sidebar is already complete on first paint.
         inner.sync_config_profiles();
+        if inner.load_layout() {
+            let _ = crate::store::save_settings(&inner.settings);
+        }
         Self {
             inner: Mutex::new(inner),
             sweeping: Mutex::new(()),
@@ -517,6 +549,7 @@ mod tests {
             },
             probes: HashMap::new(),
             host_key_changes: HashMap::new(),
+            layout: SidebarLayout::default(),
         }
     }
 
@@ -536,6 +569,7 @@ mod tests {
             from_config: false,
             config_alias: None,
             customized: false,
+            group: None,
         }
     }
 
@@ -734,6 +768,7 @@ mod tests {
             from_config: false, // persisted as "owned"
             config_alias: Some("web".into()),
             customized: false, // but never actually edited
+            group: None,
         };
         let mut inner = inner_for(&dir, vec![stale]);
         inner.sync_config_profiles();
@@ -852,5 +887,25 @@ mod tests {
         .unwrap();
         assert!(json.contains("other.example"));
         assert!(!json.contains("10.0.0.5"));
+    }
+
+    /// 1.6.7 kept the sidebar order in the app's settings. It moves into the
+    /// location's ez_config.json once, and is not brought back after that.
+    #[test]
+    fn the_old_sidebar_order_moves_into_ez_config_once() {
+        let dir = config_dir("layout-migrate", "");
+        let mut inner = inner_for(&dir, Vec::new());
+        inner.settings.profile_order = vec!["b".into(), "a".into()];
+
+        assert!(inner.load_layout(), "the settings changed and need saving");
+        assert_eq!(inner.layout.order, ["b", "a"]);
+        assert!(inner.settings.profile_order.is_empty());
+        assert_eq!(crate::ezconfig::load_layout(&dir).order, ["b", "a"]);
+
+        // The user then picks the automatic order; nothing restores the old one.
+        inner.layout.order.clear();
+        inner.persist().unwrap();
+        assert!(!inner.load_layout());
+        assert!(inner.layout.order.is_empty());
     }
 }

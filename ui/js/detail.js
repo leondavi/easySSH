@@ -10,11 +10,14 @@ function renderDetail() {
   $("detail").hidden = !p;
   $("connect-btn").hidden = !p;
   $("terminal-more-wrap").hidden = !p;
+  $("copy-ssh-btn").hidden = !p;
+  $("copy-target-btn").hidden = !p;
+  renderSelection();
   if (!p) setTerminalMenu(false);
 
   if (!p) {
     $("title").textContent = "easySSH";
-    $("subtitle").textContent = "";
+    $("subtitle-text").textContent = "";
     return;
   }
 
@@ -22,8 +25,9 @@ function renderDetail() {
   const busy = state.connecting.has(p.id);
 
   $("title").textContent = p.name;
-  $("subtitle").textContent =
-    `${p.username}@${p.host}${p.port !== 22 ? `:${p.port}` : ""}`;
+  $("subtitle-text").textContent =
+    `${sshTarget(p)}${p.port !== 22 ? `:${p.port}` : ""}`;
+  $("copy-target-btn").title = `Copy ${sshTarget(p)}`;
 
   // ── header buttons
   const connectBtn = $("connect-btn");
@@ -330,6 +334,8 @@ async function reloadProfiles() {
   try {
     state.profiles = await invoke("list_profiles");
   } catch (e) { fail(e); return; }
+  // The arrangement belongs to the .ssh location, so it can change with it.
+  await reloadLayout();
   if (state.selectedId && !state.profiles.some((p) => p.id === state.selectedId)) {
     state.selectedId = state.profiles[0]?.id ?? null;
   }

@@ -3,10 +3,11 @@
 use tauri::{AppHandle, State};
 
 use super::err;
+use super::groups::clean_group;
 use super::session::disconnect;
-use crate::model::{AuthMethod, Profile};
+use crate::model::{AuthMethod, Profile, SidebarLayout, SortMode};
 use crate::state::AppState;
-use crate::{ezconfig, sshconfig, store};
+use crate::{ezconfig, sshconfig};
 
 // ---------------------------------------------------------------- profiles
 
@@ -59,6 +60,7 @@ pub async fn save_profile(
     if profile.name.trim().is_empty() {
         profile.name = profile.host.clone();
     }
+    profile.group = clean_group(profile.group.as_deref())?;
     if profile.id.is_empty() {
         profile.id = uuid::Uuid::new_v4().to_string();
     }
@@ -133,19 +135,31 @@ pub async fn rename_profile(
     if profile.name == name {
         return Ok(profile.clone());
     }
-    if profile.from_config && profile.config_alias.is_none() {
-        profile.config_alias = Some(profile.name.clone());
-    }
+    adopt(profile);
     profile.name = name;
-    profile.from_config = false;
-    profile.customized = true;
     let renamed = profile.clone();
     inner.persist().map_err(err)?;
     Ok(renamed)
 }
 
+/// Make a connection easySSH's own, as any edit from the sidebar does. A
+/// host read from the ssh config keeps answering to its old alias, so
+/// `ssh <alias>` still works, and is saved to `ez_config` from now on.
+pub(super) fn adopt(profile: &mut Profile) {
+    if profile.from_config && profile.config_alias.is_none() {
+        profile.config_alias = Some(profile.name.clone());
+    }
+    profile.from_config = false;
+    profile.customized = true;
+}
+
+/// The ids a stored order can sensibly hold. Each id appears once, and the
+/// list is capped so a page bug cannot grow the file without bound.
+const MAX_ORDER: usize = 5000;
+
 /// Remember the order the user arranged the sidebar in. An empty list goes
-/// back to the automatic order.
+/// back to the automatic order. Arranging by hand means a custom order, so a
+/// sorted sidebar switches to it.
 #[tauri::command]
 pub async fn set_profile_order(
     state: State<'_, AppState>,
@@ -155,10 +169,27 @@ pub async fn set_profile_order(
     let order: Vec<String> = order
         .into_iter()
         .filter(|id| seen.insert(id.clone()))
+        .take(MAX_ORDER)
         .collect();
     let mut inner = state.inner.lock().await;
-    inner.settings.profile_order = order;
-    store::save_settings(&inner.settings).map_err(err)
+    inner.layout.order = order;
+    inner.layout.sort = SortMode::Custom;
+    inner.persist().map_err(err)
+}
+
+/// Choose how the sidebar sorts. The custom order is kept while another sort
+/// is in use, so switching back restores it.
+#[tauri::command]
+pub async fn set_sort_mode(state: State<'_, AppState>, sort: SortMode) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    inner.layout.sort = sort;
+    inner.persist().map_err(err)
+}
+
+/// How the sidebar is arranged for the focused `.ssh` location.
+#[tauri::command]
+pub async fn sidebar_layout(state: State<'_, AppState>) -> Result<SidebarLayout, String> {
+    Ok(state.inner.lock().await.layout.clone())
 }
 
 #[tauri::command]

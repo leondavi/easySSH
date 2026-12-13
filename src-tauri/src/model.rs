@@ -89,6 +89,11 @@ pub struct Profile {
     /// removes the connection here too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub customized: bool,
+    /// The sidebar group this connection is filed under, if any. Only
+    /// connections easySSH owns can be grouped: the name is kept in
+    /// `ez_config.json` beside them, never in the user's own ssh config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Profile {
@@ -227,6 +232,9 @@ pub struct SshLocation {
     pub is_default: bool,
     /// `user` or `system`; system locations are read-only for key generation.
     pub scope: String,
+    /// True for a folder the user added by hand, which they can also remove.
+    /// The ones easySSH finds on its own cannot be removed.
+    pub added: bool,
 }
 
 /// One `Host` block from an ssh config file.
@@ -269,12 +277,45 @@ pub struct Settings {
     /// gives it. `None` leaves the choice to easySSH, as before this existed.
     #[serde(default)]
     pub terminal: Option<String>,
-    /// The sidebar order the user arranged, as profile ids. Empty means the
-    /// automatic order (live first, then most recently used). Ids not present
-    /// now are kept, so hosts from another `.ssh` location keep their place
-    /// for when the user switches back.
-    #[serde(default)]
+    /// The sidebar order as kept by 1.6.7 and earlier. It now lives in each
+    /// location's `ez_config.json` (`SidebarLayout`); this is read once to
+    /// carry an existing arrangement across, then cleared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_order: Vec<String>,
+    /// Folders holding an ssh config that the user added to the location
+    /// picker, beyond the ones easySSH finds on its own. Absolute paths.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_ssh_dirs: Vec<String>,
+}
+
+/// How the sidebar sorts connections.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortMode {
+    /// The order the user arranged by dragging, or the automatic order (live
+    /// first, then most recently used) until they arrange one.
+    #[default]
+    Custom,
+    /// A to Z by connection name.
+    Name,
+    /// By host, then user.
+    Host,
+    /// Most recently connected first.
+    Recent,
+}
+
+/// How the sidebar is arranged for one `.ssh` location. Saved with that
+/// location's connections in `ez_config.json`, so the arrangement travels
+/// with them rather than living in the app's own settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarLayout {
+    #[serde(default)]
+    pub sort: SortMode,
+    /// Profile ids in the order the user arranged, used by `SortMode::Custom`.
+    /// Empty means the automatic order. Includes hosts from the ssh config,
+    /// whose ids are stable for a given location.
+    #[serde(default)]
+    pub order: Vec<String>,
 }
 
 /// `serde` needs a function to default a `bool` to true.
@@ -290,6 +331,7 @@ impl Default for Settings {
             auto_restore_tunnels: true,
             terminal: None,
             profile_order: Vec::new(),
+            extra_ssh_dirs: Vec::new(),
         }
     }
 }

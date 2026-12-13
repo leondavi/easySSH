@@ -598,6 +598,7 @@ mod tests {
             from_config: false,
             config_alias: None,
             customized: true,
+            group: None,
         };
         p.tunnels = ports
             .iter()
