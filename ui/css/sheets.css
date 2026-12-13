@@ -198,6 +198,8 @@
 }
 
 /* Marks a sidebar row that comes from the ssh config rather than being saved. */
+/* Inline at the start of the row's second line. */
+.profile-sub .row-tag { display: inline-block; margin-right: 4px; vertical-align: 0.5px; padding: 0 4px; font-size: 9px; line-height: 13px; }
 .row-tag {
   flex: none;
   font-size: 9.5px;

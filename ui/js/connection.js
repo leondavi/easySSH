@@ -84,8 +84,12 @@ function renderLocationPicker() {
     value: l.dir,
     selected: l.dir === active,
     // Missing directories stay listed so the user can see what was looked for.
-    text: `${l.label}${l.dir_exists ? "" : " — not found"}` +
-          (l.dir_exists ? `  ·  ${l.key_count} key${l.key_count === 1 ? "" : "s"}, ${l.host_count} host${l.host_count === 1 ? "" : "s"}` : ""),
+    // Only the name fits the narrow picker; the counts are in the summary
+    // line under it and in the tooltip.
+    text: `${l.label}${l.dir_exists ? "" : " — not found"}`,
+    title: l.dir_exists
+      ? `${l.dir}\n${plural(l.key_count, "key")}, ${plural(l.host_count, "host")}`
+      : `${l.dir} does not exist`,
   })));
   if (active) sel.value = active;
   $("remove-location-btn").hidden = !state.location?.added;
@@ -109,7 +113,9 @@ function renderLocationPicker() {
   } else if (n === 0) {
     summary.textContent = "No hosts defined in this config.";
   } else {
+    const keys = state.locations.find((l) => l.dir === loc.dir)?.key_count;
     summary.textContent =
+      (keys != null ? `${plural(keys, "key")}  ·  ` : "") +
       `${n} host${n === 1 ? "" : "s"} in config  ·  ` +
       (state.showConfigHosts
         ? (fromConfig ? `${fromConfig} shown below` : "all already saved")

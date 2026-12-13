@@ -103,8 +103,11 @@ function profileRow(p) {
     // Long names are cut short in the row; the full name and target show on hover.
     h("div", { class: "profile-text", title: `${p.name}\n${sshTarget(p)}${groupOf(p) ? ` · ${groupOf(p)}` : ""}` },
       h("span", { class: "profile-name", text: p.name }),
-      h("span", { class: "profile-sub", text: sshTarget(p) })),
-    p.from_config ? h("span", { class: "row-tag", title: "From your ssh config", text: "cfg" }) : null,
+      h("span", { class: "profile-sub" },
+        // Hosts read from the ssh config say so on their second line, where
+        // the tag costs the name nothing.
+        p.from_config ? h("span", { class: "row-tag", title: "From your ssh config", text: "cfg" }) : null,
+        sshTarget(p))),
     rowLamps(p));
   return h("li", { "data-key": key, "data-id": p.id }, row);
 }
@@ -124,6 +127,7 @@ function renderSidebar() {
     : profileRow(u.profile)));
 
   renderSidebarTip();
+  $("sort-btn").hidden = state.profiles.length < 2;
   $("sidebar-empty").hidden = shown.length > 0;
   $("sidebar-empty").textContent = searching
     ? "No matches."
@@ -188,6 +192,7 @@ const GLYPH = {
   auto: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5",
   copy: "M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z",
   command: "M3 4.5 6 7.5 3 10.5M7.5 11.5h5",
+  terminal: "M2.5 3.5h11v9h-11zM4.5 6.5l2 1.5-2 1.5M8 10h3",
   group: "M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5Z",
   ungroup: "M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5ZM6 9.5h4",
   collapse: "M4 6.5 8 10.5 12 6.5",
@@ -266,7 +271,7 @@ function openRowMenu(id, x, y) {
       action: () => copyText(sshTarget(p), "user@host copied to clipboard") },
     { label: "Copy SSH Command", glyph: GLYPH.command, keys: copyHint(true),
       action: () => copySshCommand(p) },
-    { label: "Open Terminal", glyph: GLYPH.command, action: () => openTerminals([id]) },
+    { label: "Open Terminal", glyph: GLYPH.terminal, action: () => openTerminals([id]) },
     "sep",
     { label: "Rename…", glyph: GLYPH.rename, keys: MAC ? "" : "F2", action: () => startRename(id) },
     { label: group ? "Change Group…" : "Add to Group…", glyph: GLYPH.group, action: () => groupSheet(p) },
@@ -414,7 +419,7 @@ $("dismiss-tip-btn").addEventListener("click", () => {
    sidebar can be dragged (or moved with ←/→ when focused) between the two
    limits below, and the width is remembered; double-click resets it. */
 
-const SIDEBAR_MIN = 220, SIDEBAR_MAX = 440, SIDEBAR_DEFAULT = 252;
+const SIDEBAR_MIN = 220, SIDEBAR_MAX = 440, SIDEBAR_DEFAULT = 272;
 
 function setSidebarWidth(px, save = true) {
   const w = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, px)));
