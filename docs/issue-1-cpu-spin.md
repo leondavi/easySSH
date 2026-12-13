@@ -74,6 +74,13 @@ deadline below matters too.
    (`keepalive_elapsed`), whether or not a keepalive was sent. The only API
    change easySSH needed was in the test server (`auth_publickey` now takes a
    `VerifiedPublicKey`).
+   russh 0.66 also moved most algorithms behind cargo features, and easySSH
+   builds it without the defaults. Keeping 0.63's feature list compiled and
+   passed every test while dropping passphrase-protected keys
+   (`key-encryption`), hashed known_hosts entries (`hash-sha1`), ECDSA keys
+   (`key-ecdsa`), Diffie-Hellman and ML-KEM key exchange and AES-CTR/GCM.
+   `Cargo.toml` now enables what 0.63 built in, and
+   `src-tauri/src/ssh/compat_tests.rs` fails if any of it is switched off.
 2. **A deadline on every login**: `AUTH_TIMEOUT` (20 s) wraps all the steps
    after the handshake, in `ssh::logging_in`. It is kept below the 30 s
    keepalive interval, so a stalled login is dropped before that timer could

@@ -27,7 +27,8 @@ async fn a_login_the_server_never_answers_is_abandoned() {
     assert!(started.elapsed() < AUTH_TIMEOUT + Duration::from_secs(5));
 }
 
-/// Process CPU time, from `ps`, in seconds.
+/// Process CPU time, from `ps`, in seconds. Unix only, like its one caller.
+#[cfg(unix)]
 fn cpu_secs() -> f64 {
     let out = std::process::Command::new("ps")
         .args(["-o", "time=", "-p", &std::process::id().to_string()])

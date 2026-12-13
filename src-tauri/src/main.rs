@@ -3,6 +3,7 @@
 
 mod commands;
 mod ezconfig;
+mod hostpin;
 mod keys;
 mod knownhosts;
 mod model;

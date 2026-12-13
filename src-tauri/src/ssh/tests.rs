@@ -317,3 +317,19 @@ fn rejects_input_that_is_not_a_key() {
     // A newline could smuggle a second authorized_keys entry.
     assert!(sanitize_public_key("ssh-ed25519 AAAA me\nssh-rsa BBBB attacker").is_err());
 }
+
+/// Found in review: russh's defaults accepted every channel a server opened
+/// on its own (sessions, X11, agent forwarding) and left it open. easySSH
+/// asks for none of them, so all are refused.
+#[tokio::test]
+async fn channels_the_server_opens_unasked_are_refused() {
+    let port = harness::start().await;
+    let kh = harness::known_hosts("backchannels");
+    let session = connect_password("127.0.0.1", port, "someone", harness::PASSWORD, &kh)
+        .await
+        .unwrap();
+    let out = exec(&session.handle, harness::PROBE_BACK_CHANNELS)
+        .await
+        .unwrap();
+    assert_eq!(out.stdout.trim(), "session:false x11:false agent:false");
+}

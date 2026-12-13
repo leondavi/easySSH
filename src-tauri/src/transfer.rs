@@ -90,6 +90,14 @@ pub fn remote_path(p: &str) -> String {
 
 // ------------------------------------------------------------ local archives
 
+/// The name the server's `basename` gives a remote path, when it can be told
+/// from here: `None` for `~`, `.`, `..` and the like, which only the server
+/// can resolve.
+fn expected_name(remote: &str) -> Option<String> {
+    let last = remote.trim().trim_end_matches('/').rsplit('/').next()?;
+    (!last.is_empty() && !matches!(last, "~" | "." | "..")).then(|| last.to_string())
+}
+
 /// The name a path is known by at the far end: its last component.
 fn leaf_name(path: &Path) -> Result<String> {
     path.file_name()
@@ -98,13 +106,33 @@ fn leaf_name(path: &Path) -> Result<String> {
         .ok_or_else(|| anyhow!("{} has no name to send it under", path.display()))
 }
 
+/// Create a temporary file only this user can read (0600 on Unix), failing
+/// if anything is already at `path`.
+///
+/// Archives of the user's files pass through the system temp directory,
+/// which on Linux is the shared `/tmp`: created the ordinary way they were
+/// 0644, readable by every local user while a transfer ran. Refusing an
+/// existing path also stops a link planted there in advance from redirecting
+/// the write.
+pub fn create_private(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// Pack a file or a folder into a `.tar.gz` at `out`, under its own name, so
-/// it unpacks as that one entry. Returns the archive's size.
+/// it unpacks as that one entry. Returns the archive's size. `out` must not
+/// exist yet (see `create_private`).
 pub fn pack(src: &Path, out: &Path) -> Result<u64> {
     let name = leaf_name(src)?;
     let meta = std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
 
-    let file = File::create(out).with_context(|| format!("cannot write {}", out.display()))?;
+    let file = create_private(out).with_context(|| format!("cannot write {}", out.display()))?;
     // Level 1: several times faster than the default and only slightly
     // larger. Packing runs on one core before the first byte is sent, so on
     // any decent link the default level made compression, not the network,
@@ -132,23 +160,72 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
 
 /// Unpack a `.tar.gz` into `dest`, returning the top-level names it held.
 ///
-/// Relies on `tar`'s own guard against entries that would land outside
-/// `dest` — `../` components and absolute paths are refused, which matters
-/// here because the archive came from a machine this one does not control.
-pub fn unpack(archive: &Path, dest: &Path) -> Result<Vec<String>> {
+/// The archive comes from a machine this one does not control, so it is held
+/// to what was asked for before anything is written:
+///
+/// * it must hold exactly one top-level entry — the file or folder fetched —
+///   and, when `expected` is given, under that name. Without this a hostile
+///   or compromised server answering "fetch `logs`" could add `.zshrc` or
+///   `.ssh/authorized_keys` beside it, and with overwriting on, replace the
+///   user's own when the destination is their home folder;
+/// * every entry must be a plain relative path. `tar` would quietly rebase
+///   `/.profile` or `./.zshrc` into `dest`, which is how extra files could
+///   slip past a count of top-level names, so such paths are refused here
+///   instead (`entry_path`). `tar`'s own guard still refuses writing through
+///   a symlink;
+/// * modes are not copied as sent: setuid, setgid and sticky bits are
+///   dropped, and so is write access for group and others. A server could
+///   otherwise leave a setuid program, or a folder anyone may write to, in
+///   the user's Downloads.
+pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec<String>> {
+    let names = top_level_names(archive)?;
+    match names.as_slice() {
+        [only] if expected.is_none_or(|want| want == only) => {}
+        [only] => {
+            return Err(anyhow!(
+                "the server sent {only:?} instead of {:?}; nothing was saved",
+                expected.unwrap_or_default()
+            ))
+        }
+        _ => {
+            return Err(anyhow!(
+                "the server sent {} items instead of the one asked for; nothing was saved",
+                names.len()
+            ))
+        }
+    }
     std::fs::create_dir_all(dest).with_context(|| format!("cannot create {}", dest.display()))?;
 
-    let names = top_level_names(archive)?;
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
-    tar.set_preserve_permissions(true);
+    tar.set_preserve_permissions(false); // keep only the 0o777 bits...
+    tar.set_mask(0o022); // ...and never write access for group or others
     tar.set_overwrite(true);
     tar.unpack(dest)
         .with_context(|| format!("could not unpack into {}", dest.display()))?;
     Ok(names)
 }
 
+/// Where an entry will land, relative to the destination. A leading `./` is
+/// harmless and dropped; an absolute path, a drive prefix or a `..` anywhere
+/// is refused, rather than rebased into the destination as `tar` would.
+fn entry_path(path: &Path) -> Result<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => out.push(name),
+            Component::RootDir | Component::Prefix(_) | Component::ParentDir => bail!(
+                "the server sent a path outside the item asked for ({}); nothing was saved",
+                path.display()
+            ),
+        }
+    }
+    Ok(out)
+}
+
 /// The distinct first path components in an archive, in order of appearance.
+/// Fails on any entry `entry_path` refuses, so the count cannot be dodged.
 fn top_level_names(archive: &Path) -> Result<Vec<String>> {
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
@@ -158,7 +235,7 @@ fn top_level_names(archive: &Path) -> Result<Vec<String>> {
         .context("the archive is not a valid .tar.gz")?
     {
         let entry = entry?;
-        let path = entry.path()?.into_owned();
+        let path = entry_path(&entry.path()?)?;
         if let Some(Component::Normal(first)) = path.components().next() {
             let first = first.to_string_lossy().to_string();
             if !names.contains(&first) {
@@ -204,7 +281,7 @@ async fn finish(channel: &mut russh::ChannelReadHalf) -> Finished {
     let mut code = None;
     while let Some(msg) = channel.wait().await {
         match msg {
-            ChannelMsg::ExtendedData { ref data, ext: 1 } => stderr.extend_from_slice(data),
+            ChannelMsg::ExtendedData { ref data, ext: 1 } => keep_tail(&mut stderr, data),
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
             _ => {}
         }
@@ -212,6 +289,21 @@ async fn finish(channel: &mut russh::ChannelReadHalf) -> Finished {
     Finished {
         code,
         stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+    }
+}
+
+/// Most stderr kept from a transfer's remote script.
+const STDERR_KEPT: usize = 64 * 1024;
+
+/// Append to a stderr buffer, keeping only its last `STDERR_KEPT` bytes.
+///
+/// The tail is what matters — the error that ended the script, or the `pwd`
+/// that `send` reads from the last line — and a server that writes stderr
+/// without end must not be able to grow this until the app runs out of memory.
+fn keep_tail(buf: &mut Vec<u8>, data: &[u8]) {
+    buf.extend_from_slice(data);
+    if buf.len() > STDERR_KEPT {
+        buf.drain(..buf.len() - STDERR_KEPT);
     }
 }
 
@@ -356,7 +448,7 @@ pub async fn receive(
     let _ = channel.eof().await;
 
     let archive = TempArchive::new("receive");
-    let mut out = tokio::fs::File::create(&archive.0).await?;
+    let mut out = tokio::fs::File::from_std(create_private(&archive.0)?);
     let mut got = 0u64;
     let mut stderr = Vec::new();
     let mut code = None;
@@ -377,7 +469,7 @@ pub async fn receive(
                     total: None,
                 });
             }
-            ChannelMsg::ExtendedData { ref data, ext: 1 } => stderr.extend_from_slice(data),
+            ChannelMsg::ExtendedData { ref data, ext: 1 } => keep_tail(&mut stderr, data),
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
             _ => {}
         }
@@ -399,7 +491,8 @@ pub async fn receive(
         total: Some(got),
     });
     let (src, dest) = (archive.0.clone(), local_dir.to_path_buf());
-    let names = tokio::task::spawn_blocking(move || unpack(&src, &dest))
+    let expected = expected_name(remote);
+    let names = tokio::task::spawn_blocking(move || unpack(&src, &dest, expected.as_deref()))
         .await
         .map_err(|e| anyhow!("unpacking was interrupted: {e}"))??;
 
@@ -622,7 +715,7 @@ mod tests {
         assert!(pack(&src, &archive).unwrap() > 0);
 
         let dest = root.join("unpacked");
-        let names = unpack(&archive, &dest).unwrap();
+        let names = unpack(&archive, &dest, Some("project")).unwrap();
         assert_eq!(names, vec!["project".to_string()]);
         assert_eq!(
             std::fs::read_to_string(dest.join("project/readme.txt")).unwrap(),
@@ -642,7 +735,7 @@ mod tests {
         let archive = root.join("out.tar.gz");
         pack(&src, &archive).unwrap();
 
-        let names = unpack(&archive, &root.join("dest")).unwrap();
+        let names = unpack(&archive, &root.join("dest"), Some("notes.md")).unwrap();
         assert_eq!(names, vec!["notes.md".to_string()]);
         assert_eq!(
             std::fs::read_to_string(root.join("dest/notes.md")).unwrap(),
@@ -675,10 +768,150 @@ mod tests {
         }
 
         let dest = root.join("dest");
-        let _ = unpack(&archive, &dest);
+        let _ = unpack(&archive, &dest, None);
         assert!(
             !root.join("escaped.txt").exists(),
             "an entry was written outside the destination"
         );
+    }
+
+    /// Build a `.tar.gz` holding one small file per name.
+    fn archive_of(path: &Path, names: &[&str]) {
+        let gz =
+            flate2::write::GzEncoder::new(File::create(path).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for name in names {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(5);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &b"pwned"[..]).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    /// A server answering "fetch logs" must not be able to slip other files
+    /// in beside it — a `.zshrc` dropped into the user's home, say.
+    #[test]
+    fn extra_entries_from_the_server_are_refused() {
+        let root = scratch("extra");
+        let archive = root.join("extra.tar.gz");
+        archive_of(&archive, &["logs", ".zshrc"]);
+        let dest = root.join("dest");
+        let err = unpack(&archive, &dest, Some("logs")).unwrap_err();
+        assert!(err.to_string().contains("2 items"), "{err}");
+        assert!(!dest.join(".zshrc").exists() && !dest.join("logs").exists());
+    }
+
+    #[test]
+    fn an_entry_under_another_name_is_refused() {
+        let root = scratch("renamed");
+        let archive = root.join("renamed.tar.gz");
+        archive_of(&archive, &[".bashrc"]);
+        let dest = root.join("dest");
+        assert!(unpack(&archive, &dest, Some("logs")).is_err());
+        assert!(!dest.join(".bashrc").exists());
+    }
+
+    /// Writes an entry with exactly these name bytes, bypassing the checks
+    /// `tar::Builder` makes, the way a hostile server's tar could.
+    fn raw_archive(path: &Path, entries: &[(&str, u32)]) {
+        let gz =
+            flate2::write::GzEncoder::new(File::create(path).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (name, mode) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_size(5);
+            header.set_mode(*mode);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+            tar.append(&header, &b"pwned"[..]).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    /// Found in review: `./.zshrc` and `/.profile` were not counted as
+    /// top-level names, yet `tar` wrote them into the destination.
+    #[test]
+    fn a_dot_slash_or_absolute_entry_cannot_ride_along() {
+        for (tag, sneaky) in [
+            ("dot", "./.zshrc"),
+            ("abs", "/.profile"),
+            ("up", "logs/../.zshrc"),
+        ] {
+            let root = scratch(&format!("sneak-{tag}"));
+            let archive = root.join("a.tar.gz");
+            raw_archive(&archive, &[("logs", 0o644), (sneaky, 0o644)]);
+            let dest = root.join("dest");
+            // `./.zshrc` is now counted as the second item it is; the others
+            // are refused as paths outside the item. Either way: refused.
+            let err = unpack(&archive, &dest, Some("logs"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("outside") || err.contains("2 items"),
+                "{sneaky}: {err}"
+            );
+            assert!(!dest.join(".zshrc").exists() && !dest.join(".profile").exists());
+            assert!(
+                !dest.join("logs").exists(),
+                "{sneaky}: nothing may be written"
+            );
+        }
+    }
+
+    /// A harmless `./` prefix on the item itself is still accepted.
+    #[test]
+    fn a_leading_dot_slash_on_the_item_itself_is_fine() {
+        let root = scratch("dotitem");
+        let archive = root.join("a.tar.gz");
+        raw_archive(&archive, &[("./logs", 0o644)]);
+        let dest = root.join("dest");
+        assert_eq!(unpack(&archive, &dest, Some("logs")).unwrap(), ["logs"]);
+        assert!(dest.join("logs").is_file());
+    }
+
+    /// Found in review: a mode of 04777 arrived intact, a setuid program
+    /// anyone could write to.
+    #[cfg(unix)]
+    #[test]
+    fn setuid_and_world_writable_modes_are_not_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("modes");
+        let archive = root.join("a.tar.gz");
+        raw_archive(&archive, &[("logs", 0o4777)]);
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("logs")).unwrap();
+        let mode = std::fs::metadata(dest.join("logs"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o755, "got {mode:o}");
+    }
+
+    /// Found in review: temporary archives were 0644 in the shared /tmp.
+    #[cfg(unix)]
+    #[test]
+    fn temporary_archives_are_private_and_never_reuse_a_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("private");
+        let src = root.join("notes.md");
+        std::fs::write(&src, "hello").unwrap();
+        let out = root.join("out.tar.gz");
+        pack(&src, &out).unwrap();
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "got {mode:o}");
+        // A second pack to the same path is refused rather than followed.
+        assert!(pack(&src, &out).is_err());
+    }
+
+    #[test]
+    fn the_expected_name_follows_basename() {
+        assert_eq!(expected_name("/var/log/app/").as_deref(), Some("app"));
+        assert_eq!(expected_name("notes.md").as_deref(), Some("notes.md"));
+        assert_eq!(expected_name("~/x").as_deref(), Some("x"));
+        assert_eq!(expected_name("~"), None);
+        assert_eq!(expected_name("."), None);
     }
 }

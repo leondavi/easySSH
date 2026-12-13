@@ -168,7 +168,8 @@ async fn a_published_link_survives_the_session_being_rebuilt() {
     let file = std::env::temp_dir().join(format!("easyssh-pub-{}.txt", std::process::id()));
     std::fs::write(&file, "still here").unwrap();
     let shared = Arc::new(crate::publish::Shared::new(&file).unwrap());
-    {
+    let old_url = shared.url_path();
+    let old_port = {
         let state = rig.app.state::<AppState>();
         let mut inner = state.inner.lock().await;
         let live = inner.sessions.get_mut(PID).unwrap();
@@ -184,7 +185,8 @@ async fn a_published_link_survives_the_session_being_rebuilt() {
             remote_port: Some(port),
             rotator: None,
         });
-    }
+        port
+    };
 
     rig.net.blackhole();
     let swept = sweep_now(rig.app.handle(), PID).await;
@@ -211,6 +213,27 @@ async fn a_published_link_survives_the_session_being_rebuilt() {
         .expect("no answer")
         .unwrap();
     assert!(String::from_utf8_lossy(&out).ends_with("still here"));
+
+    // Found in review: on a new port the old URL must stop working, since
+    // whoever takes the old port next could collect it. On the same port
+    // nothing changed and links already handed out keep working.
+    let mut c = tokio::net::TcpStream::connect(("127.0.0.1", port as u16))
+        .await
+        .unwrap();
+    c.write_all(format!("GET {old_url} HTTP/1.1\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), c.read_to_end(&mut out))
+        .await
+        .expect("no answer")
+        .unwrap();
+    let old_answer = String::from_utf8_lossy(&out);
+    if port != old_port {
+        assert!(old_answer.starts_with("HTTP/1.1 404"), "{old_answer}");
+    } else {
+        assert!(old_answer.ends_with("still here"), "{old_answer}");
+    }
 }
 
 /// Reviewer finding: a rebuild that failed during a network blip left the

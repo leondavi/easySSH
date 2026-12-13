@@ -26,11 +26,18 @@ pub struct RunningTunnel {
     /// — often because the very session this tunnel was replaced for is dead —
     /// their errors must not be pinned on the forward that replaced it.
     active: Arc<AtomicBool>,
+    /// Set by `stop` to close the connections already relaying, not just the
+    /// listener. Aborting the accept loop alone left them running on their
+    /// own tasks, so a websocket or database session kept working through a
+    /// tunnel the user had switched off.
+    shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 impl RunningTunnel {
+    /// Stop accepting, and close every connection open through the forward.
     pub fn stop(self) {
         self.active.store(false, Ordering::Relaxed);
+        let _ = self.shutdown.send(true);
         self.task.abort();
     }
 
@@ -88,6 +95,7 @@ pub async fn start_counting(
     let on_error = Arc::new(on_error);
 
     let breaker = Arc::new(Breaker::default());
+    let (shutdown, closing) = tokio::sync::watch::channel(false);
 
     let task = tokio::spawn(async move {
         loop {
@@ -123,9 +131,10 @@ pub async fn start_counting(
             let on_error = on_error.clone();
             let live = live.clone();
             let breaker = breaker.clone();
+            let closing = closing.clone();
             // One task per connection: a browser opens several at once and a
             // slow response on one must not block the others.
-            tokio::spawn(async move {
+            tokio::spawn(until_stopped(closing, async move {
                 let originator = peer.ip().to_string();
                 let channel = match handle
                     .channel_open_direct_tcpip(
@@ -172,7 +181,7 @@ pub async fn start_counting(
                     // A browser closing a keep-alive socket is normal, not worth surfacing.
                     log::debug!("forwarded connection ended: {e:#}");
                 }
-            });
+            }));
         }
     });
 
@@ -180,7 +189,27 @@ pub async fn start_counting(
         connections,
         task,
         active,
+        shutdown,
     })
+}
+
+/// Run one forwarded connection until it ends or its tunnel is stopped.
+/// Returning drops the local socket and the SSH channel, closing both ends.
+async fn until_stopped(
+    mut closing: tokio::sync::watch::Receiver<bool>,
+    connection: impl std::future::Future<Output = ()>,
+) {
+    let stopped = async {
+        // `wait_for` sees a stop that came before this task first ran, too.
+        // A sender dropped without `stop` is not a stop.
+        if closing.wait_for(|stop| *stop).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        () = connection => {}
+        () = stopped => {}
+    }
 }
 
 /// Consecutive channel-open failures before new connections are held back.
@@ -354,6 +383,33 @@ mod tests {
         assert_eq!(running.connections.load(Ordering::Relaxed), 1);
         assert!(running.is_alive());
         running.stop();
+    }
+
+    /// Switching a tunnel off must end the connections already open through
+    /// it, not only stop new ones: a websocket or database session left
+    /// running would keep reaching the server through a forward the user
+    /// believes is closed.
+    #[tokio::test]
+    async fn stopping_a_tunnel_closes_its_open_connections() {
+        let handle = connect_test_server("tunnel-stop").await;
+        let local = free_port().await;
+        let running = start(handle, spec(local, "10.0.0.9", 8443), |_| {})
+            .await
+            .expect("tunnel should bind");
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", local))
+            .await
+            .expect("connect through the tunnel");
+        let mut buf = vec![0u8; 64];
+        let n = client.read(&mut buf).await.unwrap();
+        assert!(n > 0, "the connection should be relaying");
+
+        running.stop();
+        // EOF or a reset both mean closed; data or a hang would mean not.
+        let after = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf))
+            .await
+            .expect("the open connection should have been closed");
+        assert!(matches!(after, Ok(0) | Err(_)), "still relaying: {after:?}");
     }
 
     #[tokio::test]
