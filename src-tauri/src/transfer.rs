@@ -148,8 +148,15 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
 ///   or compromised server answering "fetch `logs`" could add `.zshrc` or
 ///   `.ssh/authorized_keys` beside it, and with overwriting on, replace the
 ///   user's own when the destination is their home folder;
-/// * `tar`'s own guard refuses entries that would land outside `dest` (`../`
-///   components, absolute paths, writing through a symlink).
+/// * every entry must be a plain relative path. `tar` would quietly rebase
+///   `/.profile` or `./.zshrc` into `dest`, which is how extra files could
+///   slip past a count of top-level names, so such paths are refused here
+///   instead (`entry_path`). `tar`'s own guard still refuses writing through
+///   a symlink;
+/// * modes are not copied as sent: setuid, setgid and sticky bits are
+///   dropped, and so is write access for group and others. A server could
+///   otherwise leave a setuid program, or a folder anyone may write to, in
+///   the user's Downloads.
 pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec<String>> {
     let names = top_level_names(archive)?;
     match names.as_slice() {
@@ -171,14 +178,34 @@ pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec
 
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
-    tar.set_preserve_permissions(true);
+    tar.set_preserve_permissions(false); // keep only the 0o777 bits...
+    tar.set_mask(0o022); // ...and never write access for group or others
     tar.set_overwrite(true);
     tar.unpack(dest)
         .with_context(|| format!("could not unpack into {}", dest.display()))?;
     Ok(names)
 }
 
+/// Where an entry will land, relative to the destination. A leading `./` is
+/// harmless and dropped; an absolute path, a drive prefix or a `..` anywhere
+/// is refused, rather than rebased into the destination as `tar` would.
+fn entry_path(path: &Path) -> Result<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => out.push(name),
+            Component::RootDir | Component::Prefix(_) | Component::ParentDir => bail!(
+                "the server sent a path outside the item asked for ({}); nothing was saved",
+                path.display()
+            ),
+        }
+    }
+    Ok(out)
+}
+
 /// The distinct first path components in an archive, in order of appearance.
+/// Fails on any entry `entry_path` refuses, so the count cannot be dodged.
 fn top_level_names(archive: &Path) -> Result<Vec<String>> {
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
@@ -188,7 +215,7 @@ fn top_level_names(archive: &Path) -> Result<Vec<String>> {
         .context("the archive is not a valid .tar.gz")?
     {
         let entry = entry?;
-        let path = entry.path()?.into_owned();
+        let path = entry_path(&entry.path()?)?;
         if let Some(Component::Normal(first)) = path.components().next() {
             let first = first.to_string_lossy().to_string();
             if !names.contains(&first) {
@@ -763,6 +790,84 @@ mod tests {
         let dest = root.join("dest");
         assert!(unpack(&archive, &dest, Some("logs")).is_err());
         assert!(!dest.join(".bashrc").exists());
+    }
+
+    /// Writes an entry with exactly these name bytes, bypassing the checks
+    /// `tar::Builder` makes, the way a hostile server's tar could.
+    fn raw_archive(path: &Path, entries: &[(&str, u32)]) {
+        let gz =
+            flate2::write::GzEncoder::new(File::create(path).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (name, mode) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_size(5);
+            header.set_mode(*mode);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+            tar.append(&header, &b"pwned"[..]).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    /// Found in review: `./.zshrc` and `/.profile` were not counted as
+    /// top-level names, yet `tar` wrote them into the destination.
+    #[test]
+    fn a_dot_slash_or_absolute_entry_cannot_ride_along() {
+        for (tag, sneaky) in [
+            ("dot", "./.zshrc"),
+            ("abs", "/.profile"),
+            ("up", "logs/../.zshrc"),
+        ] {
+            let root = scratch(&format!("sneak-{tag}"));
+            let archive = root.join("a.tar.gz");
+            raw_archive(&archive, &[("logs", 0o644), (sneaky, 0o644)]);
+            let dest = root.join("dest");
+            // `./.zshrc` is now counted as the second item it is; the others
+            // are refused as paths outside the item. Either way: refused.
+            let err = unpack(&archive, &dest, Some("logs"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("outside") || err.contains("2 items"),
+                "{sneaky}: {err}"
+            );
+            assert!(!dest.join(".zshrc").exists() && !dest.join(".profile").exists());
+            assert!(
+                !dest.join("logs").exists(),
+                "{sneaky}: nothing may be written"
+            );
+        }
+    }
+
+    /// A harmless `./` prefix on the item itself is still accepted.
+    #[test]
+    fn a_leading_dot_slash_on_the_item_itself_is_fine() {
+        let root = scratch("dotitem");
+        let archive = root.join("a.tar.gz");
+        raw_archive(&archive, &[("./logs", 0o644)]);
+        let dest = root.join("dest");
+        assert_eq!(unpack(&archive, &dest, Some("logs")).unwrap(), ["logs"]);
+        assert!(dest.join("logs").is_file());
+    }
+
+    /// Found in review: a mode of 04777 arrived intact, a setuid program
+    /// anyone could write to.
+    #[cfg(unix)]
+    #[test]
+    fn setuid_and_world_writable_modes_are_not_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("modes");
+        let archive = root.join("a.tar.gz");
+        raw_archive(&archive, &[("logs", 0o4777)]);
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("logs")).unwrap();
+        let mode = std::fs::metadata(dest.join("logs"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o755, "got {mode:o}");
     }
 
     #[test]
