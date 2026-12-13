@@ -217,7 +217,7 @@
     </div>
 
     <div class="mock-stage reveal">
-      <div class="m-window" role="img" aria-label="The easySSH window: a sidebar of connections with status lamps, and the selected server's status, web tunnels and a live share link.">
+      <div class="m-window" role="img" aria-label="The easySSH window: a sidebar of connections with status lamps, sorted and grouped, and the selected server's status, web tunnels and a live share link.">
         <div class="m-lights" aria-hidden="true"><i></i><i></i><i></i></div>
 
         <aside class="m-sidebar" aria-hidden="true">
@@ -229,21 +229,28 @@
             <svg viewBox="0 0 16 16"><path d="M7 1.5a5.5 5.5 0 1 0 3.34 9.87l3.15 3.14a.75.75 0 1 0 1.06-1.06l-3.14-3.15A5.5 5.5 0 0 0 7 1.5Zm-4 5.5a4 4 0 1 1 8 0 4 4 0 0 1-8 0Z"/></svg>
             Search
           </div>
-          <div class="m-label">Connections</div>
+          <div class="m-label"><span>Connections</span><span class="m-sort"><svg viewBox="0 0 16 16"><path d="M4.5 3v10M2.5 11l2 2 2-2M11.5 13V3M9.5 5l2-2 2 2"/></svg>Custom</span></div>
           <ul class="m-list">
             <li class="m-row sel"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">web-1</span><span class="m-sub">deploy@web-1.example.com</span></span>
               <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span><span class="led green"></span><span class="led yellow"></span></span></li>
             <li class="m-row"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">gpu-box</span><span class="m-sub">agent@203.0.113.24</span></span>
-              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span></span></li>
-            <li class="m-row"><span class="m-sw" style="background:#8e6cf0"></span><span class="m-txt"><span class="m-name">db-prod</span><span class="m-sub">admin@db.example.com</span></span>
-              <span class="m-tag">cfg</span>
-              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span><span class="m-slot"></span><span class="m-slot"></span></span></li>
             <li class="m-row"><span class="m-sw" style="background:#2fb6c8"></span><span class="m-txt"><span class="m-name">aws-ec2</span><span class="m-sub">ec2-user@ec2-198-51-100-7.compute.amazonaws.com</span></span>
-              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span></span></li>
-            <li class="m-row"><span class="m-sw"></span><span class="m-txt"><span class="m-name">pi-home</span><span class="m-sub">pi@192.168.1.40</span></span>
-              <span class="m-tag">cfg</span>
-              <span class="m-leds"><span class="led unknown"></span><span class="led red"></span><span class="led unknown"></span></span></li>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span><span class="m-slot"></span><span class="m-slot"></span></span></li>
+            <li class="m-group"><div class="m-ghead"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg><span class="m-gname">production</span><span class="m-glive"></span><span class="m-gcount">3</span></div>
+              <ul class="m-gmembers">
+                <li class="m-row"><span class="m-sw live"></span><span class="m-txt"><span class="m-name">api-prod</span><span class="m-sub">deploy@api.example.com</span></span>
+              <span class="m-leds"><span class="led green"></span><span class="led blue"></span><span class="led green"></span><span class="led green"></span><span class="led green"></span></span></li>
+                <li class="m-row"><span class="m-sw" style="background:#8e6cf0"></span><span class="m-txt"><span class="m-name">db-prod</span><span class="m-sub"><span class="m-tag">cfg</span>admin@db.example.com</span></span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span><span class="m-slot"></span><span class="m-slot"></span></span></li>
+                <li class="m-row"><span class="m-sw" style="background:#8e6cf0"></span><span class="m-txt"><span class="m-name">db-replica</span><span class="m-sub"><span class="m-tag">cfg</span>admin@db-2.example.com</span></span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led blue"></span><span class="led green"></span><span class="m-slot"></span><span class="m-slot"></span></span></li>
+              </ul></li>
+            <li class="m-row"><span class="m-sw"></span><span class="m-txt"><span class="m-name">pi-home</span><span class="m-sub"><span class="m-tag">cfg</span>pi@192.168.1.40</span></span>
+              <span class="m-leds"><span class="led unknown"></span><span class="led red"></span><span class="led unknown"></span><span class="m-slot"></span><span class="m-slot"></span></span></li>
           </ul>
+          <div class="m-cfg"><span class="m-cfglab">SSH configuration</span>
+            <div class="m-cfgrow"><span class="m-select">Personal (~/.ssh)<svg viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span><span class="m-plus">+</span></div></div>
           <div class="m-foot">
             <span class="m-fbtn"><svg viewBox="0 0 16 16"><path d="M8 2.75a.75.75 0 0 1 .75.75v3.75h3.75a.75.75 0 0 1 0 1.5H8.75v3.75a.75.75 0 0 1-1.5 0V8.75H3.5a.75.75 0 0 1 0-1.5h3.75V3.5A.75.75 0 0 1 8 2.75Z"/></svg>New Connection</span>
             <span class="m-fbtn" title="Known hosts"><svg viewBox="0 0 16 16"><path d="M8 1 2 3.5v4.2c0 3.4 2.5 6.3 6 7.3 3.5-1 6-3.9 6-7.3V3.5L8 1Zm0 1.7 4.5 1.9v3.1c0 2.6-1.9 4.9-4.5 5.8-2.6-.9-4.5-3.2-4.5-5.8V4.6L8 2.7Zm2.6 2.7L7.3 8.7 5.9 7.3a.75.75 0 1 0-1.06 1.06l1.94 1.94a.75.75 0 0 0 1.06 0l3.83-3.82a.75.75 0 0 0-1.06-1.06Z"/></svg></span>
@@ -253,8 +260,9 @@
 
         <div class="m-main">
           <div class="m-titlebar">
-            <div><h4>web-1</h4><p>deploy@web-1.example.com</p></div>
+            <div class="m-tinfo"><h4>web-1</h4><p>deploy@web-1.example.com<span class="m-copychip" title="Copy user@host"><svg viewBox="0 0 16 16"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg></span></p></div>
             <div class="m-actions" aria-hidden="true">
+              <span class="m-btn m-copyssh"><svg viewBox="0 0 16 16"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>Copy SSH</span>
               <span class="m-split"><span><svg viewBox="0 0 16 16"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>Terminal</span><span><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span></span>
               <span class="m-btn plain">Disconnect</span>
             </div>
