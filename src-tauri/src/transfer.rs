@@ -106,13 +106,33 @@ fn leaf_name(path: &Path) -> Result<String> {
         .ok_or_else(|| anyhow!("{} has no name to send it under", path.display()))
 }
 
+/// Create a temporary file only this user can read (0600 on Unix), failing
+/// if anything is already at `path`.
+///
+/// Archives of the user's files pass through the system temp directory,
+/// which on Linux is the shared `/tmp`: created the ordinary way they were
+/// 0644, readable by every local user while a transfer ran. Refusing an
+/// existing path also stops a link planted there in advance from redirecting
+/// the write.
+pub fn create_private(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// Pack a file or a folder into a `.tar.gz` at `out`, under its own name, so
-/// it unpacks as that one entry. Returns the archive's size.
+/// it unpacks as that one entry. Returns the archive's size. `out` must not
+/// exist yet (see `create_private`).
 pub fn pack(src: &Path, out: &Path) -> Result<u64> {
     let name = leaf_name(src)?;
     let meta = std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
 
-    let file = File::create(out).with_context(|| format!("cannot write {}", out.display()))?;
+    let file = create_private(out).with_context(|| format!("cannot write {}", out.display()))?;
     // Level 1: several times faster than the default and only slightly
     // larger. Packing runs on one core before the first byte is sent, so on
     // any decent link the default level made compression, not the network,
@@ -428,7 +448,7 @@ pub async fn receive(
     let _ = channel.eof().await;
 
     let archive = TempArchive::new("receive");
-    let mut out = tokio::fs::File::create(&archive.0).await?;
+    let mut out = tokio::fs::File::from_std(create_private(&archive.0)?);
     let mut got = 0u64;
     let mut stderr = Vec::new();
     let mut code = None;
@@ -868,6 +888,22 @@ mod tests {
             .mode()
             & 0o7777;
         assert_eq!(mode, 0o755, "got {mode:o}");
+    }
+
+    /// Found in review: temporary archives were 0644 in the shared /tmp.
+    #[cfg(unix)]
+    #[test]
+    fn temporary_archives_are_private_and_never_reuse_a_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("private");
+        let src = root.join("notes.md");
+        std::fs::write(&src, "hello").unwrap();
+        let out = root.join("out.tar.gz");
+        pack(&src, &out).unwrap();
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "got {mode:o}");
+        // A second pack to the same path is refused rather than followed.
+        assert!(pack(&src, &out).is_err());
     }
 
     #[test]

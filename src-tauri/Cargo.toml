@@ -52,6 +52,8 @@ tar = "0.4"
 flate2 = "1"
 
 [dev-dependencies]
+# A paused clock, so tests of 30-second deadlines finish at once.
+tokio = { version = "1", features = ["test-util"] }
 # The mock runtime, so the tunnel supervisor can be driven end to end without a
 # window. Test builds only; the shipped app is unaffected.
 tauri = { version = "2", features = ["macos-private-api", "test"] }

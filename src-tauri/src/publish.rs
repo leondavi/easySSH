@@ -306,13 +306,22 @@ where
 }
 
 /// Read up to the blank line that ends the request head.
+/// How long a client has to send its whole request head. One deadline for
+/// all of it, not one per read: a client trickling a byte at a time used to
+/// hold the connection for about 30 s per read.
+const HEAD_DEADLINE: Duration = Duration::from_secs(30);
+
 async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Result<String> {
+    tokio::time::timeout(HEAD_DEADLINE, read_head_inner(stream))
+        .await
+        .map_err(|_| anyhow!("the client did not finish its request in time"))?
+}
+
+async fn read_head_inner<S: AsyncRead + Unpin>(stream: &mut S) -> Result<String> {
     let mut head = Vec::with_capacity(1024);
     let mut byte = [0u8; 1024];
     loop {
-        let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut byte))
-            .await
-            .map_err(|_| anyhow!("the client sent no request"))??;
+        let n = stream.read(&mut byte).await?;
         if n == 0 {
             break;
         }
@@ -468,12 +477,35 @@ async fn send_file<S: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// How many folders may be packed for download at once, across the app.
+/// Each pack is a full compression of the folder into a temporary file; an
+/// agent that retries, or opens several requests, would otherwise run that
+/// many copies side by side on disk and on the CPU.
+static PACKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 async fn send_archive<S: AsyncWrite + Unpin>(
     stream: &mut S,
     folder: &Path,
     name: &str,
     head_only: bool,
 ) -> Result<()> {
+    // A HEAD asks only whether the archive is there. Packing the whole
+    // folder to then send nothing was pure waste, so answer without a
+    // length, which HTTP allows.
+    if head_only {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\n\
+             Content-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"{}\"\r\n\
+             Cache-Control: no-store\r\n\
+             Connection: close\r\n\r\n",
+            name.replace(['"', '\r', '\n'], "_")
+        );
+        stream.write_all(head.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+    let _turn = PACKING.acquire().await?;
     let tmp = std::env::temp_dir().join(format!(
         "easyssh-publish-{}-{}.tar.gz",
         std::process::id(),
@@ -655,6 +687,44 @@ mod tests {
                 "{path} leaked the file:\n{resp}"
             );
         }
+    }
+
+    /// Found in review: a HEAD for the archive packed the whole folder and
+    /// then sent nothing.
+    #[tokio::test]
+    async fn a_head_for_the_archive_does_not_pack_the_folder() {
+        let dir = scratch("head");
+        let root = dir.join("big");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), vec![7u8; 1 << 20]).unwrap();
+        let shared = Arc::new(Shared::new(&root).unwrap());
+        let resp = get(
+            shared.clone(),
+            &format!("HEAD {} HTTP/1.1\r\n\r\n", shared.archive_path().unwrap()),
+        )
+        .await;
+        assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+        assert!(resp.ends_with("\r\n\r\n"), "a HEAD has no body: {resp}");
+        assert!(!resp.contains("Content-Length"), "{resp}");
+    }
+
+    /// Found in review: the 30 s limit applied to each read, so a client
+    /// trickling a byte at a time could hold the connection far longer.
+    #[tokio::test(start_paused = true)]
+    async fn a_trickled_request_is_cut_off_at_one_deadline() {
+        let (mut client, mut server) = tokio::io::duplex(64);
+        let writer = tokio::spawn(async move {
+            loop {
+                if client.write_all(b"G").await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let started = tokio::time::Instant::now();
+        assert!(read_head(&mut server).await.is_err());
+        assert!(started.elapsed() <= HEAD_DEADLINE + Duration::from_secs(1));
+        writer.abort();
     }
 
     #[tokio::test]
