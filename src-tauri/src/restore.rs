@@ -49,6 +49,13 @@ use crate::{knownhosts, ssh, tunnels};
 const REBIND_PATIENCE: Duration = Duration::from_millis(1500);
 const REBIND_INTERVAL: Duration = Duration::from_millis(50);
 
+/// How long a passed health check vouches for a session before a file action
+/// checks again. Browsing a remote folder is a quick series of clicks, and
+/// probing before each one doubled the round trips for every click. A session
+/// that dies inside this window fails that one action with a clear error, and
+/// the next action after the window rebuilds it.
+const PROVEN_FOR: Duration = Duration::from_secs(10);
+
 /// Waits between attempts to rebuild a session, indexed by consecutive failures.
 ///
 /// A server that is genuinely down would otherwise get a full SSH handshake
@@ -188,25 +195,43 @@ pub async fn usable_handle<R: Runtime>(
             .await
             .sessions
             .get(profile_id)
-            .map(|live| live.session.handle.clone())
+            .map(|live| (live.session.handle.clone(), live.session.proven_at.clone()))
             .ok_or_else(|| "connect to the host first".to_string())
     };
+    let recently_proven = |proven_at: &std::sync::Mutex<Instant>| {
+        proven_at
+            .lock()
+            .map(|at| at.elapsed() < PROVEN_FOR)
+            .unwrap_or(false)
+    };
+    let check = |handle: Arc<Handle<Client>>, proven_at: Arc<std::sync::Mutex<Instant>>| async move {
+        if !ssh::healthy(&handle).await {
+            return None;
+        }
+        if let Ok(mut at) = proven_at.lock() {
+            *at = Instant::now();
+        }
+        Some(handle)
+    };
 
-    let handle = current().await?;
-    if ssh::healthy(&handle).await {
+    let (handle, proven_at) = current().await?;
+    if !handle.is_closed() && recently_proven(&proven_at) {
+        return Ok(handle);
+    }
+    if let Some(handle) = check(handle, proven_at).await {
         return Ok(handle);
     }
 
     // Rebuild under the sweep's lock, so this and a sweep cannot both replace
     // the session. A sweep may have done it while we waited, so look again.
     let _busy = state.sweeping.lock().await;
-    let handle = current().await?;
-    if ssh::healthy(&handle).await {
+    let (handle, proven_at) = current().await?;
+    if let Some(handle) = check(handle, proven_at).await {
         return Ok(handle);
     }
     log::warn!("session {profile_id} is dead; reopening it for a file action");
     match rebuild_session(app, profile_id, true).await {
-        Ok(true) => current().await,
+        Ok(true) => current().await.map(|(handle, _)| handle),
         Ok(false) => Err("connect to the host first".into()),
         Err(why) => Err(format!(
             "the connection to the server dropped and could not be reopened: {why}"
@@ -983,6 +1008,9 @@ mod tests {
         }
         let before = usable_handle(rig.app.handle(), PID).await.expect("alive");
 
+        // Past the window in which the last check vouches for the session,
+        // as it is when the user comes back to a laptop that slept.
+        expire_proof(&rig).await;
         rig.net.cut();
         let after = usable_handle(rig.app.handle(), PID)
             .await
@@ -990,6 +1018,30 @@ mod tests {
         assert!(!Arc::ptr_eq(&before, &after), "the dead handle came back");
         let out = ssh::exec(&after, "echo hi").await.expect("a channel opens");
         assert!(out.stdout.contains("echo hi"), "{}", out.stdout);
+    }
+
+    /// Backdate the session's last health check past `PROVEN_FOR`.
+    async fn expire_proof(rig: &Rig) {
+        let state = rig.app.state::<AppState>();
+        let inner = state.inner.lock().await;
+        let live = inner.sessions.get(PID).unwrap();
+        *live.session.proven_at.lock().unwrap() = Instant::now() - PROVEN_FOR * 2;
+    }
+
+    /// A burst of file actions shares one health check: inside `PROVEN_FOR`
+    /// the handle is handed straight back, without a channel round trip.
+    #[tokio::test]
+    async fn a_recent_check_vouches_for_the_next_file_action() {
+        let rig = rig("vouch").await;
+        usable_handle(rig.app.handle(), PID).await.expect("alive");
+        // Silent but not closed: a fresh check would now wait out its full
+        // timeout, so returning at once proves no check ran.
+        rig.net.blackhole();
+        let started = Instant::now();
+        usable_handle(rig.app.handle(), PID)
+            .await
+            .expect("vouched for");
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test]

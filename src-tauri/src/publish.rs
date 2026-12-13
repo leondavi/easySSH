@@ -44,6 +44,8 @@ const MAX_HEAD: usize = 16 * 1024;
 /// Most entries listed for a folder, so a published home directory cannot make
 /// one request walk the whole disk.
 const MAX_LISTED: usize = 10_000;
+/// Most entries, files and directories alike, a listing walks before stopping.
+const MAX_VISITED: usize = 100_000;
 
 /// A token and when it stops working.
 #[derive(Debug, Clone)]
@@ -278,7 +280,7 @@ where
         return send_archive(stream, &shared.path, &archive_name, head_only).await;
     }
     if rest.is_empty() || rest == shared.name {
-        let listing = list_folder(&shared.path, &shared.name, token, &archive_name);
+        let listing = listing(&shared.path, &shared.name, token, &archive_name).await;
         return respond_text(stream, 200, "OK", &listing, head_only).await;
     }
     let Some(inside) = rest
@@ -296,7 +298,7 @@ where
             send_file(stream, &file, &name, head_only).await
         }
         Some(dir) if dir.is_dir() => {
-            let listing = list_folder(&shared.path, &shared.name, token, &archive_name);
+            let listing = listing(&shared.path, &shared.name, token, &archive_name).await;
             respond_text(stream, 200, "OK", &listing, head_only).await
         }
         _ => respond_text(stream, 404, "Not Found", "not found\n", head_only).await,
@@ -342,6 +344,21 @@ pub fn resolve_inside(root: &Path, rel: &str) -> Option<PathBuf> {
     candidate.starts_with(&root).then_some(candidate)
 }
 
+/// `list_folder` on the blocking pool: walking a large tree is synchronous disk
+/// I/O, and doing it on an async worker stalls every tunnel and transfer
+/// scheduled on that thread until it finishes.
+async fn listing(root: &Path, name: &str, token: &str, archive_name: &str) -> String {
+    let (root, name, token, archive) = (
+        root.to_path_buf(),
+        name.to_string(),
+        token.to_string(),
+        archive_name.to_string(),
+    );
+    tokio::task::spawn_blocking(move || list_folder(&root, &name, &token, &archive))
+        .await
+        .unwrap_or_else(|_| "# could not list the folder\n".into())
+}
+
 /// A plain-text index of a published folder: one fetchable path per line, so
 /// an agent can read it and pick what it needs.
 fn list_folder(root: &Path, name: &str, token: &str, archive_name: &str) -> String {
@@ -354,6 +371,9 @@ fn list_folder(root: &Path, name: &str, token: &str, archive_name: &str) -> Stri
     );
     let mut stack = vec![root.to_path_buf()];
     let mut count = 0usize;
+    // Every entry looked at counts, directories included: capping files alone
+    // would still walk a tree of millions of empty directories in full.
+    let mut visited = 0usize;
     while let Some(dir) = stack.pop() {
         let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
@@ -361,6 +381,11 @@ fn list_folder(root: &Path, name: &str, token: &str, archive_name: &str) -> Stri
         let mut entries: Vec<_> = read.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
+            visited += 1;
+            if visited > MAX_VISITED {
+                out.push_str("# … listing truncated; fetch the archive for everything\n");
+                return out;
+            }
             let path = entry.path();
             // Do not follow links out of the folder while listing, for the same
             // reason `resolve_inside` refuses to serve through them.

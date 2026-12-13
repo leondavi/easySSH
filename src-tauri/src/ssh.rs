@@ -189,6 +189,10 @@ pub struct Session {
     pub first_contact: bool,
     /// Set this to publish a file over the session; see `publish`.
     pub publish: crate::publish::Slot,
+    /// When the session last proved it still carries traffic: at login, and
+    /// after each health check that passed. Lets a burst of file actions share
+    /// one check instead of paying a channel round trip each.
+    pub proven_at: Arc<Mutex<std::time::Instant>>,
 }
 
 /// Result of running a single remote command.
@@ -224,7 +228,7 @@ impl Output {
 #[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg(test)]
-const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Run the login steps on a freshly opened connection under `AUTH_TIMEOUT`.
 async fn logging_in<T>(
@@ -318,6 +322,7 @@ fn finish(opened: Opened) -> Session {
         fingerprint: fp,
         first_contact: opened.first_contact.load(Ordering::Relaxed),
         publish: opened.publish,
+        proven_at: Arc::new(Mutex::new(std::time::Instant::now())),
     }
 }
 

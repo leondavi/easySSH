@@ -278,6 +278,10 @@ pub async fn start_trusting(key: ssh_key::PublicKey) -> KeyServer {
         .expect("host key");
     let config = Arc::new(russh::server::Config {
         keys: vec![host_key],
+        // russh's default holds every rejection for a second; that would
+        // make each refused key or password eat half the client's login
+        // deadline under test.
+        auth_rejection_time: std::time::Duration::from_millis(20),
         ..Default::default()
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -429,6 +433,10 @@ async fn start_with(shell: Option<std::path::PathBuf>) -> u16 {
         .expect("host key");
     let config = Arc::new(russh::server::Config {
         keys: vec![key],
+        // russh's default holds every rejection for a second; that would
+        // make each refused key or password eat half the client's login
+        // deadline under test.
+        auth_rejection_time: std::time::Duration::from_millis(20),
         ..Default::default()
     });
 

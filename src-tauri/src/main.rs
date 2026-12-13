@@ -107,6 +107,7 @@ fn watch_reachability(app: AppHandle) {
                 inner
                     .profiles
                     .iter()
+                    .filter(|p| inner.is_shown(p))
                     .map(|p| (p.id.clone(), p.host.clone(), p.port))
                     .collect()
             };
@@ -169,6 +170,7 @@ fn watch_key_auth(app: AppHandle) {
                 let due: Vec<Profile> = inner
                     .profiles
                     .iter()
+                    .filter(|p| inner.is_shown(p))
                     .filter(|p| !inner.sessions.contains_key(&p.id))
                     .filter(|p| {
                         // Do not waste a handshake on a host we just found down.
@@ -208,10 +210,12 @@ fn watch_key_auth(app: AppHandle) {
 
                 let mut inner = state.inner.lock().await;
                 let mut switched = false;
+                let mut proven = false;
                 match outcome {
                     probe::KeyAuth::Works(path) => {
                         inner.clear_host_key_change(&profile.id);
                         switched = inner.record_working_key(&profile.id, &path.to_string_lossy());
+                        proven = true;
                     }
                     // Most often the user meets this in a terminal, as OpenSSH's
                     // "REMOTE HOST IDENTIFICATION HAS CHANGED". Flag it, so the
@@ -244,8 +248,12 @@ fn watch_key_auth(app: AppHandle) {
                     }
                 }
                 if let Some(record) = inner.probes.get_mut(&profile.id) {
-                    record.next_key_check =
-                        Some(std::time::Instant::now() + probe::backoff(record.failures));
+                    let wait = if proven {
+                        probe::RECHECK_PROVEN
+                    } else {
+                        probe::backoff(record.failures)
+                    };
+                    record.next_key_check = Some(std::time::Instant::now() + wait);
                 }
                 drop(inner);
 

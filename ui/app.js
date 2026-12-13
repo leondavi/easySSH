@@ -2747,10 +2747,17 @@ listen("ssh-config-changed", async () => {
       : `ssh config changed — ${-delta} connection${delta === -1 ? "" : "s"} removed`);
 });
 
-/* Keep connection counters fresh while a session is open. */
+/* Keep connection counters fresh while a session is open. Skipped while the
+   window is hidden or minimised: nobody can see the counters then, and an app
+   left connected for days would otherwise keep waking the backend and the
+   renderer every 2.5s for nothing. Catch up the moment it is shown again. */
+const anyConnected = () => [...state.statuses.values()].some((s) => s.connected);
 setInterval(() => {
-  if ([...state.statuses.values()].some((s) => s.connected)) reloadStatuses();
+  if (!document.hidden && anyConnected()) reloadStatuses();
 }, 2500);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && anyConnected()) reloadStatuses();
+});
 
 /* ── boot ─────────────────────────────────────────────────────────────── */
 

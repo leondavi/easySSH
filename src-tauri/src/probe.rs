@@ -133,6 +133,14 @@ pub async fn key_auth(
     }
 }
 
+/// How long a key that just logged in goes before it is tested again.
+///
+/// Re-proving a working key every five minutes (what `backoff(0)` gives) put
+/// a full login in the server's auth log around the clock, from a laptop
+/// nobody was using — noise for the admin, and a pattern intrusion detection
+/// notices. A key that stops working is found out on the next connect anyway.
+pub const RECHECK_PROVEN: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// How long to wait before re-testing key login after a given number of
 /// consecutive failures.
 ///
