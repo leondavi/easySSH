@@ -1137,7 +1137,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "easyssh"
-version = "1.6.7"
+version = "1.6.8"
 dependencies = [
  "anyhow",
  "dirs",
