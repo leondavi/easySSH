@@ -51,15 +51,49 @@ pub async fn pick_key_file(
 pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
-    // Only ever open a local forwarded port; never an arbitrary URL from the page.
-    let parsed = url.trim();
-    let allowed =
-        parsed.starts_with("http://127.0.0.1:") || parsed.starts_with("https://127.0.0.1:");
-    if !allowed {
-        return Err(format!("refusing to open {parsed}"));
-    }
-
+    let parsed = local_forward_url(&url)?;
     app.opener()
-        .open_url(parsed, None::<&str>)
+        .open_url(parsed.as_str(), None::<&str>)
         .map_err(|e| format!("could not open {parsed}: {e}"))
+}
+
+/// Only ever open a local forwarded port, never an arbitrary URL from the
+/// page. The URL is parsed rather than prefix-matched: found in review,
+/// `http://127.0.0.1:1@evil.example/` starts with the allowed prefix, yet
+/// the browser reads `127.0.0.1:1` as a user name and goes to evil.example.
+fn local_forward_url(raw: &str) -> Result<url::Url, String> {
+    let refuse = || format!("refusing to open {}", raw.trim());
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| refuse())?;
+    let local = matches!(parsed.scheme(), "http" | "https")
+        && parsed.host() == Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+        && parsed.port().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none();
+    if local {
+        Ok(parsed)
+    } else {
+        Err(refuse())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_forward_url;
+
+    #[test]
+    fn only_a_local_forwarded_port_is_opened() {
+        assert!(local_forward_url("http://127.0.0.1:8080/app").is_ok());
+        assert!(local_forward_url(" https://127.0.0.1:4443 ").is_ok());
+        for bad in [
+            "http://127.0.0.1:1@evil.example/",
+            "http://user:pw@127.0.0.1:8080/",
+            "http://127.0.0.1/",
+            "http://127.0.0.1.evil.example:80/",
+            "http://localhost:8080/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
+            assert!(local_forward_url(bad).is_err(), "{bad} was allowed");
+        }
+    }
 }

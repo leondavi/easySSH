@@ -16,6 +16,11 @@ pub const PASSWORD: &str = "correct-horse";
 /// way a server stuck in PAM or behind a half-open socket does.
 pub const STALL_PASSWORD: &str = "never-answers";
 
+/// Run as a command, this makes the server try to open channels back to the
+/// client that the client never asked for (a session, X11, agent), and print
+/// which ones the client accepted.
+pub const PROBE_BACK_CHANNELS: &str = "probe-unsolicited-channels";
+
 /// A forward to this host is refused, as the server would refuse one to a
 /// target that is down.
 pub const REFUSED_HOST: &str = "refused.invalid";
@@ -103,6 +108,23 @@ impl Handler for Server {
             // be tested as scripts rather than as strings we hope are right.
             Some(_) => {
                 self.pending.insert(channel, (command, Vec::new()));
+                return Ok(());
+            }
+            // The server tries to open channels to the client, off the session
+            // loop (each open waits for the client's answer, which this
+            // handler would otherwise be blocking), then reports back.
+            None if command == PROBE_BACK_CHANNELS => {
+                let handle = session.handle();
+                tokio::spawn(async move {
+                    let session_open = handle.channel_open_session().await.is_ok();
+                    let x11 = handle.channel_open_x11("127.0.0.1", 6000).await.is_ok();
+                    let agent = handle.channel_open_agent().await.is_ok();
+                    let report = format!("session:{session_open} x11:{x11} agent:{agent}\n");
+                    let _ = handle.data(channel, report).await;
+                    let _ = handle.exit_status_request(channel, 0).await;
+                    let _ = handle.eof(channel).await;
+                    let _ = handle.close(channel).await;
+                });
                 return Ok(());
             }
             // Otherwise echo, so the test can prove the right bytes
