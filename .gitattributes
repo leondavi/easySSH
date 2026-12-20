@@ -1,0 +1,5 @@
+# The agent skill and API help are compiled into the app and handed to
+# agents as-is: keep them LF on every checkout (a CRLF shell helper fails in
+# bash, and a CRLF front matter is not what SKILL.md readers expect).
+agent-skill/** text eol=lf
+src-tauri/src/agentapi/*.md text eol=lf
