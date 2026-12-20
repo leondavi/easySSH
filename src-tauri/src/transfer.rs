@@ -678,6 +678,8 @@ struct Staging(PathBuf);
 impl Staging {
     fn new(dest: &Path) -> Result<Self> {
         let path = dest.join(format!(".easyssh-fetch-{}", uuid::Uuid::new_v4().simple()));
+        // Only Unix sets a mode; elsewhere the builder is used as made.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
