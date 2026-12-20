@@ -74,7 +74,15 @@ pub struct LiveSession {
     /// One per connection, by design: a second would need its own port and
     /// its own link to keep track of, for no real gain.
     pub publication: Option<crate::publish::Publication>,
+    /// Unique to this session object. Background work that snapshots a
+    /// session and comes back later (a rebuild, a tunnel restart) checks it
+    /// still matches, so it never acts on a session the user has since closed
+    /// and reopened under the same connection id.
+    pub generation: u64,
 }
+
+/// Source of `LiveSession::generation`.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl LiveSession {
     /// A session that has just been opened: nothing wanted, nothing restored.
@@ -91,6 +99,7 @@ impl LiveSession {
             restore_failures: 0,
             next_restore: None,
             publication: None,
+            generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 }
@@ -107,7 +116,10 @@ impl LiveSession {
         SessionStatus {
             profile_id: profile.id.clone(),
             connected: true,
-            degraded: self.degraded,
+            // A transport that has closed under a session with no tunnels was
+            // never noticed by the sweep (it only checks sessions with
+            // forwards to keep), so the lamp stayed green on a dead session.
+            degraded: self.degraded || self.session.handle.is_closed(),
             server_fingerprint: Some(self.session.fingerprint.clone()),
             first_contact: self.session.first_contact,
             tunnels,
@@ -376,7 +388,10 @@ impl Inner {
                 name: host.alias.clone(),
                 host: host.hostname.clone(),
                 port: host.port,
-                username: host.user.clone().unwrap_or_else(local_user),
+                username: host
+                    .user
+                    .clone()
+                    .unwrap_or_else(crate::ezconfig::local_user),
                 auth,
                 key_path: host.identity_file.clone(),
                 tunnels: Vec::new(),
@@ -446,13 +461,6 @@ impl Inner {
 /// is rebuilt.
 fn derived_id(dir: &str, alias: &str) -> String {
     format!("config:{dir}:{alias}")
-}
-
-/// The local account name, used when a config Host block names no User.
-fn local_user() -> String {
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "root".into())
 }
 
 /// Tauri managed state. A single lock keeps profile edits and session

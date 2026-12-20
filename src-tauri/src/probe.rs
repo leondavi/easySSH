@@ -122,7 +122,13 @@ pub async fn key_auth(
             }
             let msg = format!("{e:#}");
             // An unreachable host says nothing about whether a key would work.
-            if msg.contains("timed out") || msg.contains("could not reach") {
+            // A login that stalled part-way (a PAM or NAT hiccup) is no
+            // verdict on the key either; counting it as refused turned the
+            // lamp red and backed the checks off over a transient problem.
+            if msg.contains("timed out")
+                || msg.contains("could not reach")
+                || msg.contains("stopped responding")
+            {
                 KeyAuth::Unknown("the host was not reachable".into())
             } else if msg.contains("Not allowed by") || msg.contains("host key") {
                 KeyAuth::Unknown("this host is not in known_hosts yet".into())

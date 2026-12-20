@@ -29,7 +29,10 @@ async function runQuickCommand() {
 
   const out = $("run-output");
   const btn = $("run-btn");
-  if (btn.disabled) return;   // Enter while a command is still running
+  // Enter while a command is still running. A flag rather than the button's
+  // state: every status poll re-renders the pane, which re-enabled the button.
+  if (state.runBusy || btn.disabled) return;
+  state.runBusy = true;
   btn.disabled = true;
   out.hidden = false;
   out.className = "run-output mono";
@@ -59,7 +62,8 @@ async function runQuickCommand() {
     out.textContent = typeof e === "string" ? e : String(e);
     out.classList.add("failed");
   } finally {
-    btn.disabled = false;
+    state.runBusy = false;
+    btn.disabled = !statusOf(p.id).connected;
   }
 }
 

@@ -324,7 +324,7 @@ function startRename(id) {
   input.select();
 
   let settled = false;
-  const finish = async (commit) => {
+  const finish = async (commit, fromBlur = false) => {
     if (settled) return;
     settled = true;
     const name = input.value.trim();
@@ -333,8 +333,16 @@ function startRename(id) {
       try {
         await invoke("rename_profile", { profileId: id, name });
       } catch (e) {
-        // Keep the field open so the name can be corrected rather than retyped.
         fail(e);
+        if (fromBlur) {
+          // Clicking away from a name that cannot be saved gives up on it.
+          // Pulling focus back made every click elsewhere retry the same
+          // failing name; only Escape got out.
+          state.renaming = null;
+          renderSidebar();
+          return;
+        }
+        // Keep the field open so the name can be corrected rather than retyped.
         settled = false;
         input.disabled = false;
         input.focus();
@@ -354,7 +362,7 @@ function startRename(id) {
     if (e.key === "Enter") { e.preventDefault(); finish(true); }
     else if (e.key === "Escape") { e.preventDefault(); finish(false); }
   });
-  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("blur", () => finish(true, true));
   for (const ev of ["click", "pointerdown", "contextmenu"]) {
     input.addEventListener(ev, (e) => e.stopPropagation());
   }

@@ -44,7 +44,7 @@ pub(super) fn anyhow_err(e: anyhow::Error) -> String {
 }
 
 /// Every connection's health, for the sidebar lamps.
-pub(super) async fn emit_probes(app: &AppHandle, state: &AppState) {
+pub(crate) async fn emit_probes(app: &AppHandle, state: &AppState) {
     let all: Vec<ProbeStatus> = {
         let inner = state.inner.lock().await;
         inner.probes.values().map(|r| r.status.clone()).collect()

@@ -220,24 +220,22 @@ pub async fn import_ssh_host(
     state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<Profile, String> {
-    let mut inner = state.inner.lock().await;
-    let profile = inner
-        .profile_mut(&profile_id)
-        .ok_or("that connection no longer exists")?;
-    if !profile.from_config {
-        return Err("that connection is already saved in easySSH".into());
-    }
-    // Remember where it came from so the alias, and the link back to the
-    // user's config, survive the import.
-    if profile.config_alias.is_none() {
-        profile.config_alias = Some(profile.name.clone());
-    }
-    profile.from_config = false;
-    profile.customized = true;
-    let imported = profile.clone();
-
-    inner.persist().map_err(err)?;
-    drop(inner);
+    let imported = state.inner.lock().await.change_and_persist(|inner| {
+        let profile = inner
+            .profile_mut(&profile_id)
+            .ok_or("that connection no longer exists")?;
+        if !profile.from_config {
+            return Err("that connection is already saved in easySSH".into());
+        }
+        // Remember where it came from so the alias, and the link back to the
+        // user's config, survive the import.
+        if profile.config_alias.is_none() {
+            profile.config_alias = Some(profile.name.clone());
+        }
+        profile.from_config = false;
+        profile.customized = true;
+        Ok(profile.clone())
+    })?;
 
     let _ = app.emit("profiles-changed", ());
     Ok(imported)

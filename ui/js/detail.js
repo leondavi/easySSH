@@ -150,7 +150,7 @@ function renderDetail() {
     : "";
 
   $("run-input").disabled = !st.connected;
-  $("run-btn").disabled = !st.connected;
+  $("run-btn").disabled = !st.connected || state.runBusy;
   $("run-input").placeholder = st.connected
     ? "Run a command on the server…"
     : "Connect to run a command";

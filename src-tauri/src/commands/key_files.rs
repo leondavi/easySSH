@@ -238,11 +238,11 @@ pub async fn setup_key_auth(
         }
     };
 
-    let (already_present, remote_message) = ssh::install_public_key(&session.handle, &public_key)
-        .await
-        .map_err(anyhow_err)?;
-
+    // Hang up whether or not the install worked: returning early on an error
+    // used to leave the password session open until it was dropped.
+    let installed = ssh::install_public_key(&session.handle, &public_key).await;
     ssh::disconnect(&session.handle).await;
+    let (already_present, remote_message) = installed.map_err(anyhow_err)?;
 
     // Verify by actually authenticating with the key, so we never claim success
     // on a host where, say, PubkeyAuthentication is turned off.

@@ -109,33 +109,27 @@ pub async fn terminal_preview(
 /// Run an arbitrary command on an open session — used by the quick command bar.
 #[tauri::command]
 pub async fn run_command(
-    state: State<'_, AppState>,
+    app: AppHandle,
     profile_id: String,
     command: String,
+    timeout_secs: Option<u64>,
 ) -> Result<CommandResult, String> {
     let command = command.trim().to_string();
     if command.is_empty() {
         return Err("type a command to run".into());
     }
+    let timeout = timeout_secs.unwrap_or(120).clamp(1, 600);
 
-    // Take the handle and release the lock: a long-running command must not
-    // block status polling or another connection for its whole duration.
-    let handle = {
-        let inner = state.inner.lock().await;
-        inner
-            .sessions
-            .get(&profile_id)
-            .ok_or("connect to the host first")?
-            .session
-            .handle
-            .clone()
-    };
+    // A session that died under the user (sleep, Wi-Fi change) is rebuilt
+    // here, the way the file actions do, instead of failing with russh's bare
+    // "Channel send error" or hanging on a half-open socket.
+    let handle = crate::restore::usable_handle(&app, &profile_id).await?;
 
     let out = ssh::exec_limited(
         &handle,
         &command,
         4 * 1024 * 1024,
-        Some(std::time::Duration::from_secs(120)),
+        Some(std::time::Duration::from_secs(timeout)),
     )
     .await
     .map_err(anyhow_err)?;

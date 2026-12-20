@@ -40,8 +40,20 @@ pub async fn exec_limited(
     max_bytes: usize,
     timeout: Option<Duration>,
 ) -> Result<Output> {
-    let mut channel = handle.channel_open_session().await?;
-    channel.exec(true, command).await?;
+    // The deadline covers opening the channel too: on a half-open socket that
+    // is where the wait is, and it used to sit outside the timeout entirely.
+    let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+    let open = async {
+        let channel = handle.channel_open_session().await?;
+        channel.exec(true, command).await?;
+        anyhow::Ok(channel)
+    };
+    let mut channel = match deadline {
+        Some(d) => tokio::time::timeout_at(d, open)
+            .await
+            .map_err(|_| anyhow::anyhow!("the server did not start the command in time"))??,
+        None => open.await?,
+    };
     // Nothing will be written to the command's stdin, so say so. A command
     // that reads stdin would otherwise wait for input that never comes.
     let _ = channel.eof().await;
@@ -52,7 +64,6 @@ pub async fn exec_limited(
     let mut signal = None;
     let mut cut_short = None;
 
-    let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
     loop {
         let msg = match deadline {
             Some(d) => match tokio::time::timeout_at(d, channel.wait()).await {

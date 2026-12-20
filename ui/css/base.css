@@ -11,15 +11,12 @@
   /* The crab. One hue, used sparingly: primary actions, the selection, focus,
      switches and progress. Everything else stays neutral so it reads. */
   --crab:          #f26b21;
-  --crab-hi:       #ff9a4d;
   --crab-deep:     #c9480f;
   --crab-gloss:    linear-gradient(180deg, #ffa25a 0%, #f47a2e 48%, #e35d17 100%);
   --crab-sheen:    linear-gradient(180deg, rgba(255,255,255,0.38), rgba(255,255,255,0) 55%);
   --crab-glow:     0 6px 18px -8px rgba(242, 107, 33, 0.65);
 
   --accent:        var(--crab);
-  --accent-hover:  #f47a2e;
-  --accent-press:  var(--crab-deep);
   --accent-ring:   rgba(242, 107, 33, 0.32);
 
   /* Status colours keep their meanings; "reachable" is still blue. */
@@ -74,11 +71,9 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --crab:          #ff7a2e;
-    --crab-hi:       #ffa35f;
     --crab-deep:     #d4541a;
     --crab-gloss:    linear-gradient(180deg, #ffa963 0%, #ff8034 46%, #e8601c 100%);
     --crab-glow:     0 8px 22px -8px rgba(255, 122, 46, 0.55);
-    --accent-hover:  #ff8a40;
     --accent-ring:   rgba(255, 122, 46, 0.40);
 
     --blue:          #0a84ff;

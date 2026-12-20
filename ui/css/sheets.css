@@ -224,33 +224,6 @@
   border: 0.5px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.host-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 11px;
-  border-top: 0.5px solid var(--divider);
-}
-.host-row:first-child { border-top: none; }
-.host-row:hover { background: var(--bg-hover); }
-.host-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; flex: none; }
-.host-row.imported { opacity: 0.5; }
-
-.host-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.host-alias { font-size: 12.5px; font-weight: 500; }
-.host-target { font-size: 11px; color: var(--text-2); }
-.host-auth { font-size: 10.5px; color: var(--text-3); }
-
-.pill {
-  flex: none;
-  font-size: 10px; font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 20px;
-  background: var(--bg-inset);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-.pill.auto { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
-.pill.pw   { background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--orange); }
-
 .select-all-row {
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px;

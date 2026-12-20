@@ -370,8 +370,21 @@ fn launch(command: &str, preferred: Option<&str>) -> Result<()> {
             .is_ok()
     };
 
+    // cmd.exe does not undo the `\"` escaping `Command::args` applies to an
+    // argument holding quotes, so a quoted key path reached ssh.exe with the
+    // quote characters still in it and the login failed. Handing cmd the
+    // command line verbatim lets it see the quotes the way a user typing it
+    // would.
+    let cmd_k = || {
+        Command::new("cmd")
+            .arg("/K")
+            .raw_arg(command)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+    };
+
     let opened = match preferred {
-        Some("cmd") => console("cmd", &["/K", command]),
+        Some("cmd") => cmd_k().is_ok(),
         // The command is quoted with `"`, which PowerShell reads the same way.
         Some(ps @ ("powershell" | "pwsh")) => console(ps, &["-NoExit", "-Command", command]),
         // Windows Terminal gives tabs and a modern renderer. Spawning it
@@ -386,11 +399,7 @@ fn launch(command: &str, preferred: Option<&str>) -> Result<()> {
         return Ok(());
     }
 
-    Command::new("cmd")
-        .args(["/K", command])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .context("starting cmd.exe")?;
+    cmd_k().context("starting cmd.exe")?;
 
     Ok(())
 }

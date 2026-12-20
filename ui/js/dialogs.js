@@ -423,11 +423,16 @@ async function knownHostsSheet() {
 function keysSheet() {
   sheet((host, close) => {
     const rows = state.keys.length
-      ? state.keys.map((k) => h("div", { class: "tunnel-row" },
-          h("div", { class: "tunnel-main" },
-            h("span", { class: "tunnel-name", text: `${k.name}  ·  ${k.algorithm}${k.encrypted ? "  ·  passphrase" : ""}` }),
-            h("span", { class: "tunnel-path mono", text: k.fingerprint }),
-            k.comment ? h("span", { class: "tunnel-path", text: k.comment }) : null),
+      ? state.keys.map((k) => h("div", { class: "tunnel-row key-row" },
+          // Fingerprints have no spaces to wrap at, so they are cut off with
+          // an ellipsis instead of running under the buttons; the whole value
+          // is in the tooltip and behind Show.
+          h("div", { class: "tunnel-main key-main" },
+            h("span", { class: "tunnel-name key-line", title: k.path,
+                        text: `${k.name}  ·  ${k.algorithm}${k.encrypted ? "  ·  passphrase" : ""}` }),
+            h("span", { class: "tunnel-path mono key-line", title: k.fingerprint, text: k.fingerprint }),
+            k.comment ? h("span", { class: "tunnel-path key-line", title: k.comment, text: k.comment }) : null),
+          h("div", { class: "key-actions" },
           h("button", {
             class: "btn btn-plain btn-small", text: "Show",
             onclick: () => showPublicKeySheet(k.path),
@@ -441,7 +446,7 @@ function keysSheet() {
                 toast("Public key copied");
               } catch (e) { fail(e); }
             },
-          })))
+          }))))
       : [h("p", { class: "muted-row",
                   text: `No keys found in ${state.location?.dir ?? "~/.ssh"} yet.` })];
 

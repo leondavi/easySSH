@@ -186,9 +186,8 @@ pub fn remove(dir: &Path, refs: &[KnownHostRef]) -> Result<usize> {
     }
 
     // Write-then-rename so an interrupted write cannot truncate the file.
-    let tmp = path.with_extension("easyssh-tmp");
-    fs::write(&tmp, &body).with_context(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    crate::store::write_atomic(&path, &body)
+        .with_context(|| format!("replacing {}", path.display()))?;
 
     #[cfg(unix)]
     {

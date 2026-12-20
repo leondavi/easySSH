@@ -340,13 +340,29 @@ async fn recovered<R: Runtime>(app: &AppHandle<R>, profile_id: &str) {
     }
 }
 
+/// A tunnel to restart, and the connection counter to carry over.
+type Rebuild = (Tunnel, Option<Arc<AtomicU64>>);
+
+/// The live session for `profile_id`, but only if it is still the one with
+/// this generation — not a newer session the user opened meanwhile.
+fn same_session<'a>(
+    inner: &'a mut crate::state::Inner,
+    profile_id: &str,
+    generation: u64,
+) -> Option<&'a mut crate::state::LiveSession> {
+    inner
+        .sessions
+        .get_mut(profile_id)
+        .filter(|live| live.generation == generation)
+}
+
 /// Restart the forwards whose accept loop has finished but which the user still
 /// wants, over a session that is otherwise fine.
 async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) -> usize {
     let state = app.state::<AppState>();
 
     // Which ones are dead, and what to rebuild them from.
-    let work: Vec<(Tunnel, Option<Arc<AtomicU64>>)> = {
+    let (generation, work): (u64, Vec<Rebuild>) = {
         let inner = state.inner.lock().await;
         let Some(live) = inner.sessions.get(profile_id) else {
             return 0;
@@ -354,7 +370,7 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
         let Some(profile) = inner.profile(profile_id) else {
             return 0;
         };
-        profile
+        let work = profile
             .tunnels
             .iter()
             .filter(|spec| live.desired.contains(&spec.id))
@@ -363,7 +379,8 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
                 let counter = live.tunnels.get(&spec.id).map(|t| t.connections.clone());
                 (spec.clone(), counter)
             })
-            .collect()
+            .collect();
+        (live.generation, work)
     };
     if work.is_empty() {
         return 0;
@@ -375,7 +392,7 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
         // the handle must be the one the session holds now.
         let Some((handle, errors)) = ({
             let mut inner = state.inner.lock().await;
-            inner.sessions.get_mut(profile_id).map(|live| {
+            same_session(&mut inner, profile_id, generation).map(|live| {
                 // Drop the dead tunnel so its listener is released before we
                 // try to bind the same port again.
                 if let Some(old) = live.tunnels.remove(&spec.id) {
@@ -390,7 +407,7 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
         let outcome = spawn_rebinding(app, handle, errors, spec.clone(), counter).await;
 
         let mut inner = state.inner.lock().await;
-        let Some(live) = inner.sessions.get_mut(profile_id) else {
+        let Some(live) = same_session(&mut inner, profile_id, generation) else {
             // The session closed under us; abandon the forward we just made
             // rather than leaving an orphan holding a local port.
             if let Ok(running) = outcome {
@@ -406,9 +423,20 @@ async fn restart_dead_tunnels<R: Runtime>(app: &AppHandle<R>, profile_id: &str) 
             }
             continue;
         }
+        // The user may have switched it back on themselves while this one was
+        // being built: theirs is the one to keep, and a bind that lost the
+        // race to it is no failure.
+        if live.tunnels.get(&spec.id).is_some_and(|t| t.is_alive()) {
+            if let Ok(running) = outcome {
+                running.stop();
+            }
+            continue;
+        }
         match outcome {
             Ok(running) => {
-                live.tunnels.insert(spec.id.clone(), running);
+                if let Some(old) = live.tunnels.insert(spec.id.clone(), running) {
+                    old.stop();
+                }
                 live.tunnel_errors.lock().await.remove(&spec.id);
                 live.record_restored(&spec.id, "the forward stopped accepting connections");
                 restarted += 1;
@@ -444,7 +472,7 @@ async fn rebuild_session<R: Runtime>(
 ) -> Result<bool, String> {
     let state = app.state::<AppState>();
 
-    let Some((profile, secret, known_hosts, wanted)) = ({
+    let Some((profile, secret, known_hosts, wanted, generation)) = ({
         let inner = state.inner.lock().await;
         let live = inner.sessions.get(profile_id);
         match (live, inner.profile(profile_id)) {
@@ -463,6 +491,7 @@ async fn rebuild_session<R: Runtime>(
                         live.secret.clone(),
                         knownhosts::path_for(&inner.ssh_dir()),
                         wanted,
+                        live.generation,
                     ))
                 }
             }
@@ -488,7 +517,7 @@ async fn rebuild_session<R: Runtime>(
         Err(e) => {
             let why = format!("{e:#}");
             let mut inner = state.inner.lock().await;
-            if let Some(live) = inner.sessions.get_mut(profile_id) {
+            if let Some(live) = same_session(&mut inner, profile_id, generation) {
                 live.restore_failures = live.restore_failures.saturating_add(1);
                 live.next_restore = Some(Instant::now() + backoff(live.restore_failures));
                 live.degraded = true;
@@ -514,9 +543,10 @@ async fn rebuild_session<R: Runtime>(
     // keeping the connection counters so the numbers do not go backwards.
     let (handle, errors, counters) = {
         let mut inner = state.inner.lock().await;
-        let Some(live) = inner.sessions.get_mut(profile_id) else {
-            // Disconnected while we were reconnecting: hang up rather than leak
-            // the session we just opened.
+        let Some(live) = same_session(&mut inner, profile_id, generation) else {
+            // Disconnected (and perhaps reconnected by the user) while we were
+            // reconnecting: hang up rather than leak the session we just
+            // opened, or swap it in under a session that is not ours.
             drop(inner);
             ssh::disconnect(&session.handle).await;
             return Ok(false);
@@ -554,7 +584,7 @@ async fn rebuild_session<R: Runtime>(
             spawn_rebinding(app, handle.clone(), errors.clone(), spec.clone(), counter).await;
 
         let mut inner = state.inner.lock().await;
-        let Some(live) = inner.sessions.get_mut(profile_id) else {
+        let Some(live) = same_session(&mut inner, profile_id, generation) else {
             if let Ok(running) = outcome {
                 running.stop();
             }
@@ -570,7 +600,9 @@ async fn rebuild_session<R: Runtime>(
         total += 1;
         match outcome {
             Ok(running) => {
-                live.tunnels.insert(spec.id.clone(), running);
+                if let Some(old) = live.tunnels.insert(spec.id.clone(), running) {
+                    old.stop();
+                }
                 live.tunnel_errors.lock().await.remove(&spec.id);
                 live.record_restored(&spec.id, "the connection to the server dropped");
                 back += 1;

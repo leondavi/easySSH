@@ -68,6 +68,7 @@ const state = {
   sort: "custom",       // how the sidebar sorts: custom, name, host or recent
   picked: new Set(),    // connections chosen together (two or more), or empty
   anchorId: null,       // where a ⇧-click range starts
+  runBusy: false,       // a quick command is running; renders must not re-enable Run
   renaming: null,       // profile id whose name is being edited in the sidebar
   dragging: false,      // a sidebar row is being dragged
   menuFor: null,        // profile id the sidebar's context menu is open for

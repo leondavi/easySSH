@@ -77,7 +77,11 @@ fn watch_ssh_config(app: AppHandle) {
                 .ok()
                 .and_then(|m| m.modified().ok());
 
-            let changed = matches!(&seen, Some((p, s)) if *p != path || *s != stamp);
+            // Only an edit to the same file counts. A different path means the
+            // user switched `.ssh` location, and `set_ssh_location` has already
+            // rebuilt the list — treating that as an outside edit announced a
+            // change nobody made and re-synced for nothing.
+            let changed = matches!(&seen, Some((p, s)) if *p == path && *s != stamp);
             seen = Some((path, stamp));
             if !changed {
                 continue;
@@ -124,7 +128,7 @@ fn watch_reachability(app: AppHandle) {
                 }
             }
 
-            emit_probes(&app).await;
+            commands::emit_probes(&app, &app.state::<AppState>()).await;
             tokio::time::sleep(REACH_POLL).await;
         }
     });
@@ -271,7 +275,7 @@ fn watch_key_auth(app: AppHandle) {
                 // Publish after each host rather than after the whole sweep: on
                 // first run every connection is due at once, and a handshake per
                 // host would otherwise leave the lamps grey for minutes.
-                emit_probes(&app).await;
+                commands::emit_probes(&app, &app.state::<AppState>()).await;
             }
         }
     });
@@ -293,15 +297,6 @@ fn watch_tunnels(app: AppHandle) {
             }
         }
     });
-}
-
-async fn emit_probes(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let all: Vec<model::ProbeStatus> = {
-        let inner = state.inner.lock().await;
-        inner.probes.values().map(|r| r.status.clone()).collect()
-    };
-    let _ = app.emit("probe-status", all);
 }
 
 /// Load the connections easySSH owns, moving them out of the old
@@ -333,7 +328,30 @@ fn load_connections(settings: &model::Settings) -> Vec<Profile> {
     profiles
 }
 
+/// Sends the `log` crate's warnings and errors to stderr.
+///
+/// Without a logger installed every `log::warn!` in the app went nowhere — the
+/// warning that an old profiles file could not be read among them.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, meta: &log::Metadata) -> bool {
+        meta.level() <= log::Level::Info && meta.target().starts_with("easyssh")
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("easySSH {}: {}", record.level(), record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+static LOGGER: StderrLog = StderrLog;
+
 fn main() {
+    if log::set_logger(&LOGGER).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
     let settings = store::load_settings();
     let profiles = load_connections(&settings);
 

@@ -2,7 +2,6 @@
 
 use tauri::{AppHandle, State};
 
-use super::err;
 use super::groups::clean_group;
 use super::session::disconnect;
 use crate::model::{AuthMethod, Profile, SidebarLayout, SortMode};
@@ -21,13 +20,38 @@ pub async fn save_profile(
     state: State<'_, AppState>,
     mut profile: Profile,
 ) -> Result<Profile, String> {
+    validate_profile(&mut profile)?;
+    if profile.id.is_empty() {
+        profile.id = uuid::Uuid::new_v4().to_string();
+    }
+    // Editing an entry that came from the ssh config makes it the user's own,
+    // so their changes survive a refresh instead of being rebuilt away.
+    profile.from_config = false;
+    profile.customized = true;
+
+    state.inner.lock().await.change_and_persist(|inner| {
+        match inner.profile_mut(&profile.id) {
+            Some(existing) => *existing = profile.clone(),
+            None => inner.profiles.push(profile.clone()),
+        }
+        Ok(profile)
+    })
+}
+
+/// Check and tidy a connection before it is saved. Shared by the UI's save
+/// and the agent API, so both refuse exactly the same things.
+pub(crate) fn validate_profile(profile: &mut Profile) -> Result<(), String> {
     profile.host = profile.host.trim().to_string();
     profile.username = profile.username.trim().to_string();
+    profile.name = profile.name.trim().to_string();
     if profile.host.is_empty() {
         return Err("a host name or IP address is required".into());
     }
     if profile.username.is_empty() {
         return Err("a user name is required".into());
+    }
+    if profile.port == 0 {
+        return Err("the port must be between 1 and 65535".into());
     }
     // Both are written into ez_config, which the user's ssh config includes:
     // a stray quote or line break would make ssh reject the file — for every
@@ -57,17 +81,43 @@ pub async fn save_profile(
     if profile.auth == AuthMethod::Key && profile.key_path.as_deref().unwrap_or("").is_empty() {
         return Err("choose a private key, or switch this connection to password".into());
     }
-    if profile.name.trim().is_empty() {
+    if profile.name.is_empty() {
         profile.name = profile.host.clone();
     }
-    profile.group = clean_group(profile.group.as_deref())?;
-    if profile.id.is_empty() {
-        profile.id = uuid::Uuid::new_v4().to_string();
+    if profile.name.chars().count() > MAX_NAME {
+        return Err(format!("keep the name under {MAX_NAME} characters"));
     }
+    if profile.name.contains(|c: char| c.is_control()) {
+        return Err("the name cannot contain line breaks".into());
+    }
+    // The colour lands in an inline style in the sidebar, so only a plain hex
+    // colour is accepted.
+    if let Some(c) = profile.color.as_deref() {
+        let hex = c.strip_prefix('#').unwrap_or("");
+        if !(3..=8).contains(&hex.len()) || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Err("the colour must be a hex colour such as #f26b21".into());
+        }
+    }
+    profile.group = clean_group(profile.group.as_deref())?;
 
     // Two tunnels on the same local port would make the second one fail at bind time.
     let mut seen = std::collections::HashSet::new();
     for t in &profile.tunnels {
+        if t.local_port == 0 || t.remote_port == 0 {
+            return Err(format!(
+                "the tunnel \"{}\" needs ports between 1 and 65535",
+                t.name
+            ));
+        }
+        if t.name.chars().count() > MAX_NAME || t.name.contains(|c: char| c.is_control()) {
+            return Err("a tunnel name must be one short line".into());
+        }
+        if !matches!(t.scheme.as_str(), "http" | "https") {
+            return Err(format!(
+                "the tunnel \"{}\" must open as http or https",
+                t.name
+            ));
+        }
         if !seen.insert(t.local_port) {
             return Err(format!(
                 "local port {} is used by more than one tunnel in this connection",
@@ -88,19 +138,7 @@ pub async fn save_profile(
             ));
         }
     }
-
-    // Editing an entry that came from the ssh config makes it the user's own,
-    // so their changes survive a refresh instead of being rebuilt away.
-    profile.from_config = false;
-    profile.customized = true;
-
-    let mut inner = state.inner.lock().await;
-    match inner.profile_mut(&profile.id) {
-        Some(existing) => *existing = profile.clone(),
-        None => inner.profiles.push(profile.clone()),
-    }
-    inner.persist().map_err(err)?;
-    Ok(profile)
+    Ok(())
 }
 
 /// The longest name the sidebar will take. Anything longer is a paste gone
@@ -128,18 +166,16 @@ pub async fn rename_profile(
         return Err("the name cannot contain line breaks".into());
     }
 
-    let mut inner = state.inner.lock().await;
-    let profile = inner
-        .profile_mut(&profile_id)
-        .ok_or("that connection no longer exists")?;
-    if profile.name == name {
-        return Ok(profile.clone());
-    }
-    adopt(profile);
-    profile.name = name;
-    let renamed = profile.clone();
-    inner.persist().map_err(err)?;
-    Ok(renamed)
+    state.inner.lock().await.change_and_persist(|inner| {
+        let profile = inner
+            .profile_mut(&profile_id)
+            .ok_or("that connection no longer exists")?;
+        if profile.name != name {
+            adopt(profile);
+            profile.name = name;
+        }
+        Ok(profile.clone())
+    })
 }
 
 /// Make a connection easySSH's own, as any edit from the sidebar does. A
@@ -218,8 +254,8 @@ pub async fn delete_profile(
         .await
         .ok();
 
-    let mut inner = state.inner.lock().await;
-    inner.profiles.retain(|p| p.id != profile_id);
-    inner.persist().map_err(err)?;
-    Ok(())
+    state.inner.lock().await.change_and_persist(|inner| {
+        inner.profiles.retain(|p| p.id != profile_id);
+        Ok(())
+    })
 }

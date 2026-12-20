@@ -254,7 +254,8 @@ fn tunnels_for(meta: Option<&Meta>, forwards: &[(u16, String, u16)]) -> Vec<Tunn
     out
 }
 
-fn local_user() -> String {
+/// The local account name, used when a config Host block names no User.
+pub(crate) fn local_user() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "root".into())
@@ -420,14 +421,7 @@ pub fn save(dir: &Path, profiles: &[Profile], layout: &SidebarLayout) -> io::Res
 /// Write-then-rename so a crash mid-write cannot truncate what is there, and
 /// keep the result 0600 like the rest of `~/.ssh`.
 fn write_private(path: &Path, body: impl AsRef<[u8]>) -> io::Result<()> {
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path)
+    crate::store::write_atomic(path, body)
 }
 
 /// Add `Include ez_config` to the user's config unless it is already there.

@@ -357,6 +357,12 @@ input, select, textarea { user-select: text; }
 .tunnel-error { font-size: 11px; color: var(--red); margin-top: 1px; }
 .tunnel-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 
+/* The SSH keys sheet reuses the tunnel rows, but its lines are long unbroken
+   fingerprints: clip them so they never run under the buttons. */
+.key-main { overflow: hidden; }
+.key-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+
 .muted-row { font-size: 12px; color: var(--text-3); padding: 6px 2px; }
 
 /* macOS-style switch */

@@ -74,8 +74,33 @@ pub fn save_settings(settings: &Settings) -> io::Result<()> {
     let path = settings_path()?;
     let body = serde_json::to_string_pretty(settings)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, &path)?;
+    write_atomic(&path, body)?;
     Ok(())
+}
+
+/// Replace `path` with `body` in one step, readable only by this user (0600 on
+/// Unix).
+///
+/// The new contents go to a fresh, uniquely named file beside the target —
+/// created exclusively, so a link planted at a predictable `*.tmp` name in a
+/// shared or user-added folder cannot redirect the write — and are then
+/// renamed over it, so a crash never leaves a half-written file.
+pub fn write_atomic(path: &std::path::Path, body: impl AsRef<[u8]>) -> io::Result<()> {
+    use std::io::Write;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let result = (|| {
+        let mut file = crate::transfer::create_private(&tmp)?;
+        file.write_all(body.as_ref())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }

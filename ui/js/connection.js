@@ -144,7 +144,9 @@ async function removeLocation() {
   const loc = state.location;
   if (!loc?.added) return;
   try {
-    await switchLocation(null);
+    // A refused switch (connections still open) has already said why; going
+    // on to remove the location would only add a second, confusing error.
+    if (!await switchLocation(null)) return;
     await invoke("remove_ssh_location", { dir: loc.dir });
     await reloadLocations();
     toast(`Removed ${loc.dir} from the list. Its files are untouched.`);
@@ -163,7 +165,13 @@ async function switchLocation(dir) {
     toast(shown
       ? `${state.location.dir} — ${shown} connection${shown === 1 ? "" : "s"} from this config`
       : `${state.location.dir} — no connections defined in this config`);
-  } catch (e) { fail(e); }
+    return true;
+  } catch (e) {
+    fail(e);
+    // Put the picker back on the location actually in use.
+    renderLocationPicker();
+    return false;
+  }
 }
 
 async function reloadProbes() {

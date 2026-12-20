@@ -48,7 +48,7 @@ data-encoding = "2"
 url = "2"
 thiserror = "2"
 dirs = "6"
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4"] }
 log = "0.4"
 # Folders travel as one gzip-compressed tar stream, in both directions.
 tar = "0.4"
