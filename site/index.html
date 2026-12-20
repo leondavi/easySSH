@@ -61,7 +61,8 @@
       <p class="tagline">Type your password once. Never type it again.</p>
       <p class="lead">easySSH sets up key login for you, opens a real terminal that's already
         connected, brings your server's web apps into your browser, and puts tunnels back
-        by itself when your laptop sleeps. All from one friendly window.</p>
+        by itself when your laptop sleeps. All from one friendly window, and your AI agent
+        can drive it too.</p>
       <div class="cta-row">
         <a class="btn btn-primary btn-lg" id="hero-dl" href="https://github.com/leondavi/easySSH/releases/latest">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a.9.9 0 0 1 .9.9v8.33l2.71-2.71a.9.9 0 1 1 1.28 1.27l-4.25 4.25a.9.9 0 0 1-1.28 0L5.11 10.3a.9.9 0 1 1 1.28-1.27l2.71 2.71V3.4a.9.9 0 0 1 .9-.9ZM3.5 15.6a.9.9 0 0 1 .9.9v.1h11.2v-.1a.9.9 0 1 1 1.8 0v1a.9.9 0 0 1-.9.9h-13a.9.9 0 0 1-.9-.9v-1a.9.9 0 0 1 .9-.9Z"/></svg>
@@ -223,7 +224,7 @@
         <aside class="m-sidebar" aria-hidden="true">
           <div class="m-brand">
             <img src="icon.png" alt="" />
-            <div><div class="b">easy<span class="crab-text">SSH</span></div><div class="v" id="mock-version">v1.6.9</div></div>
+            <div><div class="b">easy<span class="crab-text">SSH</span></div><div class="v" id="mock-version">v1.7.0</div></div>
           </div>
           <div class="m-search">
             <svg viewBox="0 0 16 16"><path d="M7 1.5a5.5 5.5 0 1 0 3.34 9.87l3.15 3.14a.75.75 0 1 0 1.06-1.06l-3.14-3.15A5.5 5.5 0 0 0 7 1.5Zm-4 5.5a4 4 0 1 1 8 0 4 4 0 0 1-8 0Z"/></svg>
@@ -262,6 +263,7 @@
           <div class="m-titlebar">
             <div class="m-tinfo"><h4>web-1</h4><p>deploy@web-1.example.com<span class="m-copychip" title="Copy user@host"><svg viewBox="0 0 16 16"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg></span></p></div>
             <div class="m-actions" aria-hidden="true">
+              <span class="m-split m-agent"><span><svg viewBox="0 0 16 16"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg><i class="led green"></i>Agent prompt</span><span><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span></span>
               <span class="m-btn m-copyssh"><svg viewBox="0 0 16 16"><path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>Copy SSH</span>
               <span class="m-split"><span><svg viewBox="0 0 16 16"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11Zm2.72 2.22a.75.75 0 0 0 0 1.06L6.44 7.5 4.72 9.22a.75.75 0 1 0 1.06 1.06l2.25-2.25a.75.75 0 0 0 0-1.06L5.78 4.72a.75.75 0 0 0-1.06 0ZM9.25 10a.75.75 0 0 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z"/></svg>Terminal</span><span><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span></span>
               <span class="m-btn plain">Disconnect</span>
@@ -305,7 +307,7 @@
 
             <div class="m-card">
               <div class="m-disc"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg><h5>Files</h5><span class="sum">Sharing dataset</span><span class="m-badge">Link live</span></div>
-              <div class="m-seg"><span>Send</span><span>Fetch</span><span class="on">Share by Link</span></div>
+              <div class="m-seg"><span><i class="led amber blink"></i>Send</span><span>Fetch</span><span class="on"><i class="led green"></i>Share by Link</span></div>
               <div class="m-xrow"><label>Share</label><span class="m-chip"><span class="kind">FOLDER</span>~/Projects/dataset</span></div>
               <div class="m-share-head"><span class="switch" role="presentation" aria-checked="true"></span><strong>Link on</strong><span class="exp" id="mock-expiry">New link in 14:59</span></div>
               <div class="m-copy live"><span class="lab">URL</span><code>http://127.0.0.1:41817/<span class="tok-m">9f3c2a7be41d06c58a1f77e2d9b0c4a1</span>/dataset</code><button class="m-btn small" data-copy-mock="url">Copy</button></div>
@@ -367,12 +369,26 @@
 127.0.0.1:<b>8081</b>   →   10.0.0.9:8443      a machine on its private network
 127.0.0.1:<b>5433</b>   →   db.internal:5432   anything the server can look up</div>
       </article>
-      <article class="feat glass reveal">
+      <article class="feat glass reveal wide">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M12 10v6M9.5 13.5 12 16l2.5-2.5"/></svg></div>
         <h3>Files and folders, both ways</h3>
-        <p>Send to the server or fetch back, with a progress bar. Folders travel as one
-          compressed stream, so ten thousand small files move as one transfer, permissions and
-          timestamps included. The server only needs <code>tar</code>.</p>
+        <p>Send or fetch with the time left on show, and <strong>Stop</strong> whenever you like:
+          nothing is left half-written. Folders travel as one compressed stream, or tick
+          <strong>Compress</strong> to leave them on the server as one <code>.zip</code> or
+          <code>.tar.gz</code>. A light on each tab keeps you posted while you're elsewhere.</p>
+        <div class="snip">Sending site → ~/deploy      <b>46 MB</b> of 97 MB · 4.0 MB/s · <b>15 s left</b>   [Stop]
+Fetching logs → ~/Downloads  ~<b>12 MB</b> of ~30 MB · about <b>1 min left</b>       [Stop]</div>
+      </article>
+      <article class="feat glass reveal wide">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 4.9L19 10l-5.1 2.1L12 17l-1.9-4.9L5 10l5.1-2.1L12 3Z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/></svg></div>
+        <h3>Your AI agent, at the controls</h3>
+        <p>Click <strong>Agent prompt</strong>, paste it into Claude Code, Codex or Gemini CLI, and
+          the agent can connect, run commands, move files and share by link through easySSH, live
+          in the window. It can't delete your keys or see your passwords.
+          <a href="#agents">How it works</a></p>
+        <div class="snip">You can use easySSH, the SSH app running on my computer, through its local
+Agents API. Read the connection details from …/easySSH/agent-api.json, then
+start with GET &lt;url&gt;/v1/help. If a reply contains "ask_user", stop and …</div>
       </article>
       <article class="feat glass reveal">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
@@ -438,8 +454,71 @@
   </div>
 </section>
 
-<!-- ─────────────────────────── agents ─────────────────────────── -->
+<!-- ─────────────────────────── agents: the API ─────────────────────────── -->
 <section class="section agents" id="agents">
+  <div class="wrap">
+    <div class="agents-grid">
+      <div class="reveal">
+        <span class="kicker">New in 1.7</span>
+        <h2>Let your AI agent drive easySSH.</h2>
+        <p style="margin-top:16px; font-size: clamp(16px,1.5vw,18.5px); color: var(--text-2);">
+          Ask Claude Code, Codex or Gemini CLI to <em>"deploy this folder to staging"</em> or
+          <em>"grab yesterday's logs from web"</em>, and it does it through easySSH, with your
+          connections and keys, while you watch every step in the window.</p>
+        <ol class="steps">
+          <li><div><h4>Click Agent prompt</h4><p>It sits beside <strong>Copy SSH</strong>. The first time, easySSH says plainly what agents can and can't do, and asks you to switch agent access on.</p></div></li>
+          <li><div><h4>Paste it into your agent</h4><p>The agent reads a key file only your account can open and talks to easySSH on <code>127.0.0.1</code>. Or install the <strong>easySSH skill</strong> once and skip the prompt for good.</p></div></li>
+          <li><div><h4>Watch it work</h4><p>New connections appear in the sidebar, transfers run in the Files card with their lights, and anything only you should do comes back to you as a polite request.</p></div></li>
+        </ol>
+      </div>
+
+      <div class="reveal">
+        <div class="terminal">
+          <div class="term-bar"><i></i><i></i><i></i><span>Claude Code · on your laptop</span></div>
+<div class="term-body"><span class="c"># "send ./site to staging, packed, and tell me when it's there"</span>
+<span class="p">$ </span><span class="u">ez POST /v1/connections/staging/send \
+    '{"local_path":"~/site","compress":"tar.gz"}'</span>
+<span class="o">{ "state": "running", "phase": "packing", "id": "4c1e…" }</span>
+<span class="p">$ </span><span class="u">ez GET "/v1/transfers/4c1e…?wait=30"</span>
+<span class="o">{ "state": "finished", "outcome": { "names": ["site.tar.gz"],
+  "destination": "/home/deploy" } }</span>
+
+<span class="c"># "and remove my old key while you're at it"</span>
+<span class="p">$ </span><span class="u">ez DELETE /v1/keys/id_rsa_old</span>
+<span class="o">{ "error": "forbidden_for_agents",
+  "ask_user": "<span class="tok">open easySSH → SSH keys → Show in Folder,
+               and delete it there yourself</span>" }</span>
+<span class="p">$ </span><span class="k">▍</span></div>
+        </div>
+        <p class="term-caption"><code style="font-size:.9em">ez</code> is the tiny <code style="font-size:.9em">curl</code> helper from the easySSH skill. Anything that can run <code style="font-size:.9em">curl</code> can use easySSH.</p>
+      </div>
+    </div>
+
+    <div class="sec-grid">
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Off until you say so</h4>
+        <p>Agent access starts switched off. Turn it on from the window; turn it off, or
+          <strong>Revoke Access</strong>, any time.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Your computer only</h4>
+        <p>It answers on <code>127.0.0.1</code>, never your network, with a key that changes every
+          launch, kept in a file only you can read. Web pages are refused outright.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7"/></svg>Your keys stay yours</h4>
+        <p>Agents never delete keys, never see a password or passphrase, never trust a new or
+          changed server key, and never touch a <code>.ssh</code> folder.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>Guard rails for mistakes</h4>
+        <p>Commands that would change <code>authorized_keys</code> or the SSH server, or wipe a home
+          folder, are refused, and so is pointing your connections somewhere else.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Nothing out of sight</h4>
+        <p>Every agent action shows in the window as it happens, with an activity list and a
+          light on the button that blinks when an agent acts.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/></svg>One skill, any agent</h4>
+        <p>Install the skill for Claude Code in one click. The same <code>SKILL.md</code> works for
+          Codex, Gemini CLI and the rest.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── agents: share by link ─────────────────────────── -->
+<section class="section agents" id="share-link">
   <div class="wrap">
     <div class="agents-grid">
       <div class="reveal">
@@ -481,7 +560,7 @@ images/0001.png</span>
 
     <div class="sec-grid">
       <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/></svg>Nothing opens on your machine</h4>
-        <p>Nothing listens on your computer or your network. The connection is the outbound SSH
+        <p>Sharing opens nothing on your computer or your network. The connection is the outbound SSH
           session you already have, so it works from behind home routers and office firewalls.</p></div>
       <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Server-local only</h4>
         <p>The server listens on <code>127.0.0.1</code>, never <code>0.0.0.0</code>. Only programs
@@ -515,6 +594,7 @@ images/0001.png</span>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Nothing behind your back.</strong><p>Background checks and reconnects only log in to servers already in your <code style="font-size:.86em">known_hosts</code>.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Gentle on your servers.</strong><p>Background key checks offer at most five keys and back off after a refusal, up to an hour, so it never looks like an attack to fail2ban.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>The real <code style="font-size:.86em">ssh</code> runs your terminal.</strong><p>easySSH hands your terminal an ssh command and steps aside.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Agents ask, you decide.</strong><p>Agent access is off until you turn it on, local to your computer, and never handed your passwords. Deleting keys and trusting servers stay with you.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Plain OpenSSH, no lock-in.</strong><p>Connections live in <code style="font-size:.86em">~/.ssh/ez_config</code>, readable only by you, in the same format as your own config.</p></div></li>
     </ul>
   </div>
@@ -615,6 +695,12 @@ images/0001.png</span>
         <div class="ans">No. It reads your config and only ever adds one <code>Include ez_config</code> line at the top. Everything easySSH writes goes into its own <code>ez_config</code> file beside it.</div></details>
       <details class="glass reveal"><summary>How do I give an AI agent on my server a file from my laptop?</summary>
         <div class="ans">Connect, open <strong>Files → Share by Link</strong>, and pick the file or folder. Copy the URL (or the ready-made <code>curl</code> command) and hand it to the agent. It fetches the file straight from your laptop through the SSH connection. The link expires after 15 minutes, and easySSH always shows the current one.</div></details>
+      <details class="glass reveal"><summary>Can my AI agent use easySSH?</summary>
+        <div class="ans">Yes. Click <strong>Agent prompt</strong> beside Copy SSH, switch agent access on, and paste the prompt into Claude Code, Codex, Gemini CLI or any agent that can run commands on your computer. To make it permanent, install the easySSH skill from the <strong>⋯</strong> beside the button. Everything the agent does shows live in the window.</div></details>
+      <details class="glass reveal"><summary>Could an agent delete my keys or lock me out?</summary>
+        <div class="ans">easySSH won't let it. It never deletes keys for an agent, never shows it your passwords, won't trust a new or changed server key for it, and refuses commands that would change <code>authorized_keys</code> or the SSH server. It asks the agent to ask you instead. These are guard rails against mistakes, and you can switch agent access off at any time.</div></details>
+      <details class="glass reveal"><summary>Can I stop a transfer halfway?</summary>
+        <div class="ans">Yes, click <strong>Stop</strong>. Nothing is left half-written: an upload is only unpacked on the server once all of it has arrived, and a download only lands in your folder once it's complete. The Files card shows the time left while it runs.</div></details>
       <details class="glass reveal"><summary>My web page stopped loading after my laptop slept.</summary>
         <div class="ans">Usually you don't need to do anything. easySSH notices within about 20 seconds and rebuilds the tunnel, and the tunnel's lamp turns yellow to show it happened. Reload the page. In a hurry? Click <strong>Check Now</strong> on the Web tunnels card.</div></details>
       <details class="glass reveal"><summary>Does it work with a passphrase-protected key?</summary>

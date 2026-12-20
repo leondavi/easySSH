@@ -22,6 +22,7 @@ all from one friendly window.
 [**Download**](../../releases/latest) ·
 [Quick start](#quick-start) ·
 [What it does](#what-easyssh-does-for-you) ·
+[AI agents](#lets-your-ai-agent-drive-easyssh) ·
 [FAQ](#questions-people-ask) ·
 [Build it yourself](#building-from-source)
 
@@ -227,13 +228,29 @@ You can collapse the card when you don't need it, and easySSH remembers that.
 
 Folders are compressed into a single stream for the trip and unpacked on
 arrival, so a folder of ten thousand small files moves as one transfer, not ten
-thousand. Permissions and timestamps come along too. A progress bar shows how
-far along it is. The server needs nothing beyond the `tar` command that every
-Linux and macOS machine already has.
+thousand. Permissions and timestamps come along too. The server needs nothing
+beyond the `tar` command that every Linux and macOS machine already has.
 
-Anything with the same name at the destination is replaced. Archives coming
-back from a server are unpacked safely: nothing in them can write outside the
-folder you chose.
+- **See how long is left.** The progress bar shows how much has moved, the
+  speed and the estimated time left, for sending and fetching alike.
+- **Stop any time.** **Stop** cancels a transfer and leaves nothing
+  half-done: a send goes to a hidden temporary file on the server and is only
+  unpacked once every byte has arrived, and a fetch is unpacked into a hidden
+  folder on your computer and only moved into place once it's complete.
+- **Keep an eye on every tab.** Send, Fetch and Share by Link each have a
+  little light: amber while a transfer runs, green when it's done, red if it
+  failed, green for a live link. So you can start a fetch, switch to Share by
+  Link, and still see the fetch working. Collapsed, the card's header shows it
+  too. A send and a fetch can run at the same time.
+- **Send it packed.** Tick **Compress into one archive** and choose `.zip` or
+  `.tar.gz`, and the item arrives on the server as that one archive file
+  instead of being unpacked. It's off by default.
+
+A folder sent or fetched into a folder of the same name is merged into it:
+files with the same names are overwritten, and nothing else there is removed.
+Archives coming back from a server are unpacked safely: nothing in them can
+write outside the folder you chose, and a server can't slip in extra or hidden
+files.
 
 ### Shares a file with the server through a link
 
@@ -269,6 +286,55 @@ It's designed to be safe to leave on:
 
 If the connection drops and easySSH rebuilds it, the share comes back with it,
 on the same address whenever the server allows.
+
+### Lets your AI agent drive easySSH
+
+AI coding agents on your computer, such as **Claude Code**, **Codex** or
+**Gemini CLI**, can use easySSH the way you do. Ask one to "deploy this folder
+to the staging server", "fetch yesterday's logs from web", or "give the server
+my `data.csv`", and it works through easySSH, using your connections and keys,
+while you watch it happen in the window.
+
+1. Click **Agent prompt** in the title bar, beside Copy SSH. The first time,
+   easySSH explains what agents can and can't do and asks you to turn agent
+   access on.
+2. Paste the copied prompt into your agent. That's it.
+
+Behind the button is a small local API that agents call with `curl`. Through it
+an agent can list, add and change connections and tunnels, connect, run
+commands, browse folders, send and fetch files (with progress, Stop and
+compression), share a file by link, and list or generate keys.
+
+Everything an agent does shows up live: new connections appear in the
+sidebar, transfers run in the Files card, and the button's light blinks when an
+agent acts. **⋯** beside the button opens the **AI agents** sheet, with the
+on/off switch, a list of recent activity, and **Revoke Access** to cut every
+agent off at once.
+
+**easySSH guards against agent mistakes.** Some things are yours alone, and
+easySSH refuses them, telling the agent what to ask you to do in the window
+instead:
+
+- deleting SSH keys (easySSH never does), or connections and tunnels the agent
+  didn't add itself;
+- anything that needs your password or a key's passphrase;
+- trusting a new server, or a server whose key has changed;
+- reading, sending or sharing anything in a `.ssh` folder, or a folder that
+  holds one, such as your home folder;
+- pointing one of your connections at a different server, or naming a
+  connection so it would take over another host's `ssh` alias;
+- commands that would change SSH keys, `authorized_keys` or the SSH server, or
+  wipe a home folder;
+- closing a session you opened, unless you asked.
+
+Connections an agent adds are marked **Added by** that agent, answer to
+`ssh agent-<name>` so they can never stand in for one of your hosts, and their
+password prompt tells you which server the password will go to.
+
+**A skill makes it permanent.** In the AI agents sheet, **Install for Claude
+Code** saves easySSH's skill to `~/.claude/skills/easyssh/`, so Claude Code knows
+easySSH in every session without the prompt. The same `SKILL.md` works for
+Codex, Gemini CLI and others; see [`agent-skill/`](agent-skill/README.md).
 
 ### Puts tunnels back when the connection drops
 
@@ -336,7 +402,8 @@ Set `EASYSSH_SSH_DIR` to put a folder of your own at the top of the list.
 Pick a key from your `.ssh` folder, browse to one anywhere, or create a new
 Ed25519 or RSA pair. New keys are saved so only you can read them (`0600` on
 Mac and Linux, with the equivalent locked-down permissions on Windows). You can
-view or copy any public key from the key icon in the sidebar.
+view or copy any public key from the key icon in the sidebar, and **Show in
+Folder** takes you to the files when you want to remove or back up a key.
 
 **Browse… works out what you picked**, so you don't have to:
 
@@ -415,7 +482,13 @@ and everything else works as usual.
   like an attack to tools such as fail2ban.
 - **Shared links stay on the server.** A file you share by link is reachable
   only from the server's own `127.0.0.1`, through your SSH connection, with a
-  token that expires every 15 minutes. Nothing listens on your computer.
+  token that expires every 15 minutes. Sharing opens nothing on your computer.
+- **Agent access is off until you turn it on.** When on, easySSH listens only
+  on your computer's own `127.0.0.1`, never your network. Every request needs
+  a key that changes each time easySSH starts and that sits in a file only your
+  user account can read (it's never put in the prompt). Requests from web
+  pages are refused outright. Agents never see your passwords, and can't delete
+  keys or trust a server's key.
 - **Only your own tunnels open in your browser.** The Open button only accepts
   `127.0.0.1` addresses.
 - **The real `ssh` runs your terminal.** easySSH hands your terminal an `ssh`
@@ -479,6 +552,34 @@ Connect, open **Files → Share by Link**, and pick the file or folder. Copy the
 URL (or the ready-made `curl` command) and hand it to the agent. It fetches the
 file straight from your laptop through the SSH connection. The link expires
 after 15 minutes, and easySSH always shows the current one.
+</details>
+
+<details>
+<summary><b>Which AI agents work with easySSH?</b></summary>
+
+Any agent that can run commands on your computer: Claude Code, Codex, Gemini
+CLI, Cursor's agent, Aider and so on. Click **Agent prompt**, paste the prompt
+into the agent, and it takes it from there. Codex's default sandbox blocks
+network access, even to your own computer, so allow it for the session.
+</details>
+
+<details>
+<summary><b>Could an agent delete my keys or lock me out of a server?</b></summary>
+
+easySSH won't let it. It never deletes keys for an agent, never gives an agent
+your passwords, and refuses commands that would change SSH keys,
+`authorized_keys` or the SSH server. It tells the agent to ask you to do such
+things yourself instead. These are guard rails against mistakes, so keep agents
+you don't trust away from your computer, and remember you can switch agent
+access off, or click **Revoke Access**, at any time.
+</details>
+
+<details>
+<summary><b>Can I stop a transfer halfway?</b></summary>
+
+Yes, click **Stop**. Nothing is left half-written: an upload is only unpacked
+on the server once all of it has arrived, and a download is only moved into
+place once it's complete.
 </details>
 
 <details>
