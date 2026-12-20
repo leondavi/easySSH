@@ -20,7 +20,8 @@ pub async fn save_profile(
     state: State<'_, AppState>,
     mut profile: Profile,
 ) -> Result<Profile, String> {
-    validate_profile(&mut profile)?;
+    let previous = state.inner.lock().await.profile(&profile.id).cloned();
+    validate_profile(&mut profile, previous.as_ref())?;
     if profile.id.is_empty() {
         profile.id = uuid::Uuid::new_v4().to_string();
     }
@@ -40,7 +41,13 @@ pub async fn save_profile(
 
 /// Check and tidy a connection before it is saved. Shared by the UI's save
 /// and the agent API, so both refuse exactly the same things.
-pub(crate) fn validate_profile(profile: &mut Profile) -> Result<(), String> {
+///
+/// Length limits apply only to names that changed: older versions did not
+/// check them, and a connection saved then must stay editable.
+pub(crate) fn validate_profile(
+    profile: &mut Profile,
+    previous: Option<&Profile>,
+) -> Result<(), String> {
     profile.host = profile.host.trim().to_string();
     profile.username = profile.username.trim().to_string();
     profile.name = profile.name.trim().to_string();
@@ -84,7 +91,8 @@ pub(crate) fn validate_profile(profile: &mut Profile) -> Result<(), String> {
     if profile.name.is_empty() {
         profile.name = profile.host.clone();
     }
-    if profile.name.chars().count() > MAX_NAME {
+    let name_changed = previous.is_none_or(|p| p.name != profile.name);
+    if name_changed && profile.name.chars().count() > MAX_NAME {
         return Err(format!("keep the name under {MAX_NAME} characters"));
     }
     if profile.name.contains(|c: char| c.is_control()) {
@@ -109,7 +117,11 @@ pub(crate) fn validate_profile(profile: &mut Profile) -> Result<(), String> {
                 t.name
             ));
         }
-        if t.name.chars().count() > MAX_NAME || t.name.contains(|c: char| c.is_control()) {
+        let known =
+            previous.is_some_and(|p| p.tunnels.iter().any(|o| o.id == t.id && o.name == t.name));
+        if t.name.contains(|c: char| c.is_control())
+            || (!known && t.name.chars().count() > MAX_NAME)
+        {
             return Err("a tunnel name must be one short line".into());
         }
         if !matches!(t.scheme.as_str(), "http" | "https") {

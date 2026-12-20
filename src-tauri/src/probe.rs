@@ -202,6 +202,7 @@ mod tests {
             config_alias: None,
             customized: true,
             group: None,
+            added_by: None,
         }
     }
 

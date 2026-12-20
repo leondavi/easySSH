@@ -330,11 +330,19 @@ const ESTIMATE_MAX_ENTRIES: usize = 1_000_000;
 fn tree_size(src: &Path) -> (u64, u64, u64) {
     let (mut bytes, mut padded, mut entries) = (0u64, 0u64, 0u64);
     let mut stack = vec![src.to_path_buf()];
+    let mut root = true;
     while let Some(p) = stack.pop() {
         if entries as usize >= ESTIMATE_MAX_ENTRIES {
             break;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+        // The item itself is followed if it is a link, as the packers do;
+        // links inside it are not.
+        let meta = if std::mem::take(&mut root) {
+            std::fs::metadata(&p)
+        } else {
+            std::fs::symlink_metadata(&p)
+        };
+        let Ok(meta) = meta else {
             continue;
         };
         entries += 1;
@@ -491,12 +499,19 @@ pub fn pack_zip(
     // platform — zip readers expect them.
     let mut stack: Vec<(PathBuf, String)> = vec![(src.to_path_buf(), name)];
     let mut buf = vec![0u8; CHUNK];
+    let mut root = true;
     while let Some((path, entry)) = stack.pop() {
         if let Some(c) = control {
             c.check()?;
         }
-        let meta = std::fs::symlink_metadata(&path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
+        // A link chosen as the item itself is followed (the user picked what
+        // it points at); links inside it are stored as links.
+        let meta = if std::mem::take(&mut root) {
+            std::fs::metadata(&path)
+        } else {
+            std::fs::symlink_metadata(&path)
+        }
+        .with_context(|| format!("cannot read {}", path.display()))?;
         let opts = base
             .last_modified_time(zip_time(&meta))
             .unix_permissions(zip_mode(&meta));
@@ -614,9 +629,46 @@ pub fn unpack(
     tar.unpack(&staging.0)
         .with_context(|| format!("could not unpack into {}", dest.display()))?;
 
-    place(&staging.0.join(&name), &target)
-        .with_context(|| format!("could not move {name} into {}", dest.display()))?;
+    // Folders arriving read-only (a Go module cache, say) could not be moved
+    // out of, nor the staging folder removed afterwards: give the owner write
+    // access to the staged folders first.
+    #[cfg(unix)]
+    owner_writable_dirs(&staging.0);
+    let merging = exists;
+    place(&staging.0.join(&name), &target).with_context(|| {
+        if merging {
+            format!(
+                "could not finish merging {name} into {}; part of it may already be there",
+                dest.display()
+            )
+        } else {
+            format!("could not move {name} into {}", dest.display())
+        }
+    })?;
     Ok(names)
+}
+
+/// Add owner write permission to every folder under `root`, without
+/// following links.
+#[cfg(unix)]
+fn owner_writable_dirs(root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let mode = meta.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode | 0o700));
+        }
+        if let Ok(rd) = std::fs::read_dir(&p) {
+            stack.extend(rd.flatten().map(|e| e.path()));
+        }
+    }
 }
 
 /// A private folder inside the destination, removed with everything left in
@@ -1025,10 +1077,14 @@ pub async fn send(
     let ((sent, stream_err), done) = tokio::join!(
         async {
             let r = write.await;
-            if r.1.as_ref().is_some_and(is_cancelled) {
+            if let Some(e) = &r.1 {
                 // Close without EOF, so the server's `cat` sees a stream that
-                // ended early; the size check then refuses it.
-                let _ = writer.signal(russh::Sig::TERM).await;
+                // ended early and the size check refuses it. On any error, not
+                // just a stop: a local read error left `cat` waiting, and this
+                // task with it, until someone pressed Stop.
+                if is_cancelled(e) {
+                    let _ = writer.signal(russh::Sig::TERM).await;
+                }
                 let _ = writer.close().await;
             }
             r
@@ -1039,6 +1095,10 @@ pub async fn send(
     if let Some(e) = stream_err {
         if is_cancelled(&e) {
             return Err(e);
+        }
+        // The server's own words, when it had any, say more than ours.
+        if done.stderr.is_empty() {
+            return Err(e.context(format!("could not send {name}")));
         }
     }
     if done.code != Some(0) {
@@ -2093,5 +2153,43 @@ mod tests {
         }
         let mut zip = zip::ZipArchive::new(File::open(home.join("up/site.zip")).unwrap()).unwrap();
         assert!(zip.by_name("site/index.html").is_ok());
+    }
+
+    /// Found in review: a fetched folder that is read-only (a Go module
+    /// cache) could not be moved out of staging, and left the staging folder
+    /// behind.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_still_arrives_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("readonly");
+        let src = root.join("mod");
+        std::fs::create_dir_all(src.join("pkg")).unwrap();
+        std::fs::write(src.join("pkg/a.go"), "package a").unwrap();
+        std::fs::set_permissions(src.join("pkg"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let archive = root.join("a.tar.gz");
+        pack(&src, &archive).unwrap();
+        std::fs::set_permissions(src.join("pkg"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("mod"), true).unwrap();
+        assert!(dest.join("mod/pkg/a.go").is_file());
+        assert!(std::fs::read_dir(&dest)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".easyssh-")));
+    }
+
+    /// Found in review: compressing a link to a folder zipped only the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_packed_as_the_folder() {
+        let root = scratch("linkroot");
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::write(root.join("real/x.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("site")).unwrap();
+        let out = root.join("site.zip");
+        pack_zip(&root.join("site"), &out, None, None).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&out).unwrap()).unwrap();
+        assert!(zip.by_name("site/x.txt").is_ok());
     }
 }

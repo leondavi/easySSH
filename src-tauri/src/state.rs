@@ -406,6 +406,7 @@ impl Inner {
                 config_alias: Some(host.alias),
                 customized: false,
                 group: None,
+                added_by: None,
             });
         }
     }
@@ -629,6 +630,7 @@ mod tests {
             config_alias: None,
             customized: false,
             group: None,
+            added_by: None,
         }
     }
 
@@ -828,6 +830,7 @@ mod tests {
             config_alias: Some("web".into()),
             customized: false, // but never actually edited
             group: None,
+            added_by: None,
         };
         let mut inner = inner_for(&dir, vec![stale]);
         inner.sync_config_profiles();

@@ -336,3 +336,13 @@
 .agent-when { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .agent-what { flex: 1; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 560px) { .agent-rules { grid-template-columns: 1fr; } }
+
+/* A connection an agent added: where it goes, before a password does. */
+.agent-warn {
+  margin: 10px 0 2px;
+  padding: 7px 10px;
+  font-size: 11.5px; line-height: 1.45;
+  color: var(--text);
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  border-radius: var(--radius);
+}

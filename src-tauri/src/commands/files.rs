@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use super::anyhow_err;
 use crate::ssh;
@@ -65,10 +65,13 @@ pub async fn start_fetch(
 /// Ask a transfer to stop.
 #[tauri::command]
 pub fn stop_transfer(
+    app: AppHandle,
     state: State<'_, AppState>,
     transfer_id: String,
 ) -> Result<TransferView, String> {
-    state.transfers.stop(&transfer_id)
+    let view = state.transfers.stop(&transfer_id)?;
+    let _ = app.emit("transfer-progress", &view);
+    Ok(view)
 }
 
 /// The transfers running now and the last few finished, so the window can

@@ -46,6 +46,8 @@ pub(super) struct Meta {
     /// The sidebar group. OpenSSH has no notion of one, so it lives here only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
 }
 
 /// The layout entry as written. `id` and `name` are there, empty, because
@@ -149,6 +151,7 @@ mod tests {
             config_alias: None,
             tunnels: Vec::new(),
             group: None,
+            added_by: None,
         }
     }
 

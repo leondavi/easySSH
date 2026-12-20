@@ -19,6 +19,7 @@ fn profile(name: &str, host: &str) -> Profile {
         config_alias: None,
         customized: true,
         group: None,
+        added_by: None,
     }
 }
 

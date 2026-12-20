@@ -262,6 +262,15 @@ async function doConnect(p, secret) {
   }
 }
 
+/** For a connection an agent added, a plain warning above a password field:
+ *  the agent chose where it points. */
+function agentWarning(p) {
+  return p.added_by
+    ? h("p", { class: "agent-warn",
+               text: `${p.added_by} added this connection. Your password will go to ${p.host} — only continue if you trust that server.` })
+    : null;
+}
+
 function secretSheet(p, isPassphrase) {
   sheet((host, close) => {
     const input = h("input", { type: "password", autocomplete: "off",
@@ -281,6 +290,7 @@ function secretSheet(p, isPassphrase) {
                text: isPassphrase
                  ? `${basename(p.key_path || "")} is protected by a passphrase.`
                  : `${p.username}@${p.host} — the password is used for this session only and is never saved.` }),
+      agentWarning(p),
       ...field(isPassphrase ? "Passphrase" : "Password", input),
       err,
       h("div", { class: "sheet-actions" },
@@ -377,6 +387,7 @@ function setupSheet(p) {
       h("h2", { text: "Set up passwordless login" }),
       h("p", { class: "sheet-sub",
                text: `easySSH signs in to ${p.username}@${p.host} with your password, appends the public key to the server's authorized_keys, then proves the key works by logging in again with it.` }),
+      agentWarning(p),
       ...field("Password", pw, "Used once, for this setup only. Never written to disk."),
       ...field("Key", h("div", { class: "grow", style: "display:flex;gap:6px" }, keySel, genBtn)),
       note, err,

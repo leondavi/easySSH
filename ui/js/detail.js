@@ -47,6 +47,13 @@ function renderDetail() {
     ? (state.descriptions.get(p.id) || `${p.username}@${p.host}`)
     : "";
 
+  // A connection an agent added: say so, and where it really goes, before
+  // anyone types a password into it.
+  $("agent-added-note").hidden = !p.added_by;
+  $("agent-added-note").textContent = p.added_by
+    ? `Added by ${p.added_by}. It connects to ${p.username}@${p.host}:${p.port} — check that is a server you trust before signing in.`
+    : "";
+
   const lamp = leds(p);
   $("led-strip").replaceChildren(
     ...[lamp.connected, lamp.reachable, lamp.keyAuth, lamp.tunnel, lamp.restore]

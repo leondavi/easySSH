@@ -240,7 +240,16 @@ impl Registry {
         v.total = p.total;
         v.estimated = p.estimated;
         v.rate = entry.meter.rate;
-        v.eta_secs = entry.meter.eta(p.done, p.total, now);
+        // An estimate that has been overtaken is clamped below 100%; the rate
+        // measured against it means nothing, so stop promising a time.
+        let overtaken = p.estimated
+            && p.total
+                .is_some_and(|t| p.done.saturating_mul(100) >= t.saturating_mul(99));
+        v.eta_secs = if overtaken {
+            None
+        } else {
+            entry.meter.eta(p.done, p.total, now)
+        };
         v.cancellable = !entry.control.is_committed();
         let due = phase_changed || entry.last_emit.is_none_or(|t| now - t >= EMIT_EVERY);
         if !due {
@@ -300,16 +309,22 @@ impl Registry {
         Ok(entry.view.clone())
     }
 
-    /// Stop every transfer on a connection that is being closed.
-    pub fn cancel_profile(&self, profile_id: &str) {
+    /// Stop every transfer on a connection that is being closed. Returns the
+    /// ones now stopping, for the window.
+    pub fn cancel_profile(&self, profile_id: &str) -> Vec<TransferView> {
+        let mut out = Vec::new();
         for e in self
             .lock()
             .live
-            .values()
+            .values_mut()
             .filter(|e| e.view.profile_id == profile_id)
         {
-            e.control.request_stop();
+            if e.control.request_stop() {
+                e.view.stopping = true;
+                out.push(e.view.clone());
+            }
         }
+        out
     }
 
     /// Running transfers first, then the finished ones, newest first.

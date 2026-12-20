@@ -71,6 +71,10 @@ impl Token {
 /// The one thing a connection is publishing.
 pub struct Shared {
     pub path: PathBuf,
+    /// Where `path` really led when it was shared. Each request checks it
+    /// still does, so swapping the shared item for a link to something else
+    /// (a key, say) while the link is live serves nothing.
+    real: Option<PathBuf>,
     /// The name it is served under — the file or folder's own name.
     pub name: String,
     pub is_dir: bool,
@@ -87,6 +91,7 @@ impl Shared {
             .ok_or_else(|| anyhow!("{} cannot be published: it has no name", path.display()))?;
         Ok(Self {
             path: path.to_path_buf(),
+            real: std::fs::canonicalize(path).ok(),
             name,
             is_dir: meta.is_dir(),
             token: Mutex::new(Token::fresh()),
@@ -113,6 +118,11 @@ impl Shared {
     /// Replace the token now, invalidating every URL handed out so far.
     pub fn rotate(&self) {
         *self.token.lock().unwrap_or_else(|e| e.into_inner()) = Token::fresh();
+    }
+
+    /// Whether the shared path still leads where it did when it was shared.
+    fn unchanged(&self) -> bool {
+        self.real.is_some() && std::fs::canonicalize(&self.path).ok() == self.real
     }
 
     fn accepts(&self, presented: &str) -> bool {
@@ -262,6 +272,17 @@ where
             404,
             "Not Found",
             "not found — the link may have expired; ask easySSH for the current one\n",
+            head_only,
+        )
+        .await;
+    }
+
+    if !shared.unchanged() {
+        return respond_text(
+            stream,
+            404,
+            "Not Found",
+            "not found — what was shared has moved or changed; share it again in easySSH\n",
             head_only,
         )
         .await;

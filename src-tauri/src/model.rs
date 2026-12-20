@@ -94,6 +94,11 @@ pub struct Profile {
     /// `ez_config.json` beside them, never in the user's own ssh config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The agent that added this connection through the agent API, as it
+    /// named itself. Shown in the window, so the user knows to check where a
+    /// connection they did not make points before typing a password into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
 }
 
 impl Profile {

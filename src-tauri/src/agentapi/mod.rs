@@ -162,18 +162,31 @@ fn write_discovery(port: u16, token: &str) -> Result<(), String> {
 }
 
 /// Remove the discovery files, so nothing is left pointing at a closed port
-/// or holding a token after the API stops.
+/// or holding a token after the API stops — but only this process's: a
+/// second easySSH running beside it keeps its own.
 pub fn remove_discovery() {
     let (a, b) = discovery_paths();
-    let _ = std::fs::remove_file(a);
-    let _ = std::fs::remove_file(b);
+    let ours = std::fs::read_to_string(&a)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .map(|v| v["pid"].as_u64() == Some(u64::from(std::process::id())))
+        // Unreadable or half-written: nobody can use it, so it can go.
+        .unwrap_or(true);
+    if ours {
+        let _ = std::fs::remove_file(a);
+        let _ = std::fs::remove_file(b);
+    }
 }
 
 /// Start listening, if not already. Never blocks the window: a failure is
 /// recorded in the status and returned.
 pub fn start(app: &AppHandle) -> Result<Status, String> {
     let control = &app.state::<AppState>().agent;
-    if lock(&control.running).is_some() {
+    // Held for the whole start, so two quick "turn on"s cannot both bind and
+    // leave a second listener, with a token nobody can revoke, running.
+    let mut running = lock(&control.running);
+    if running.is_some() {
+        drop(running);
         return Ok(status(app));
     }
     let result = (|| {
@@ -199,6 +212,7 @@ pub fn start(app: &AppHandle) -> Result<Status, String> {
     let shutdown = CancellationToken::new();
     let token: Arc<str> = Arc::from(token.as_str());
     let limit = Arc::new(Semaphore::new(http::MAX_IN_FLIGHT));
+    let conns = Arc::new(Semaphore::new(http::MAX_CONNECTIONS));
     let handler: http::Handler = {
         let app = app.clone();
         Arc::new(move |req| {
@@ -221,16 +235,31 @@ pub fn start(app: &AppHandle) -> Result<Status, String> {
             tokio::select! {
                 _ = stop.cancelled() => break,
                 accepted = listener.accept() => {
-                    let Ok((stream, peer)) = accepted else { continue };
+                    let (stream, peer) = match accepted {
+                        Ok(v) => v,
+                        Err(_) => {
+                            // Out of file handles, say: wait rather than spin.
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            continue;
+                        }
+                    };
                     if !peer.ip().is_loopback() {
                         continue;
                     }
-                    tokio::spawn(http::serve(stream, port, token.clone(), limit.clone(), handler.clone()));
+                    let Ok(permit) = conns.clone().try_acquire_owned() else {
+                        continue; // dropping the stream closes it
+                    };
+                    let (token, limit, handler) = (token.clone(), limit.clone(), handler.clone());
+                    tokio::spawn(async move {
+                        http::serve(stream, port, token, limit, handler).await;
+                        drop(permit);
+                    });
                 }
             }
         }
     });
-    *lock(&control.running) = Some(Running { port, shutdown });
+    *running = Some(Running { port, shutdown });
+    drop(running);
     log::info!("agent API listening on 127.0.0.1:{port}");
     Ok(status(app))
 }

@@ -237,12 +237,107 @@ pub fn risky_command(command: &str) -> Option<&'static str> {
     None
 }
 
-/// Whether an agent-chosen connection name could take over another host's
-/// ssh alias. The name becomes the `Host` alias in ez_config, which the
-/// user's config includes first, so a connection called `github.com` would
-/// redirect every `git push` on the machine.
-pub fn hijacking_name(name: &str, host: &str) -> bool {
-    name.contains('.') && !name.trim().eq_ignore_ascii_case(host.trim())
+/// The ssh alias a connection an agent creates answers to: `agent-` and its
+/// name, with nothing but letters, digits, `-` and `_`.
+///
+/// The alias goes into ez_config, which the user's ssh config includes
+/// first, so whatever name it takes wins for the whole machine. A fixed,
+/// dot-free `agent-` prefix can never be `github.com`, a host reached through
+/// a wildcard `Host prod-*` block, or a short name DNS would complete — and
+/// it stays the same when the agent later changes the host or the name.
+pub fn agent_alias(name: &str) -> String {
+    let slug: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug: String = slug.chars().take(48).collect();
+    if slug.is_empty() {
+        "agent-connection".into()
+    } else {
+        format!("agent-{slug}")
+    }
+}
+
+/// Most entries a scan for credentials walks before giving up.
+const SCAN_MAX_ENTRIES: usize = 200_000;
+
+/// For something an agent wants to send or share: refuse it when anything
+/// inside is a `.ssh` folder or looks like a private key, wherever it sits —
+/// a backup of an old home folder carries one, as can a project. Links are
+/// not followed (they travel as links), except the item itself.
+pub fn scan_tree(root: &Path) -> Result<(), String> {
+    let mut stack = vec![(root.to_path_buf(), true)];
+    let mut seen = 0usize;
+    while let Some((p, is_root)) = stack.pop() {
+        seen += 1;
+        if seen > SCAN_MAX_ENTRIES {
+            return Err(format!(
+                "{} holds more than {SCAN_MAX_ENTRIES} entries, too many to check for keys",
+                root.display()
+            ));
+        }
+        let meta = if is_root {
+            std::fs::metadata(&p)
+        } else {
+            std::fs::symlink_metadata(&p)
+        };
+        let Ok(meta) = meta else { continue };
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if name == ".ssh" {
+            return Err(format!(
+                "{} contains a .ssh folder ({})",
+                root.display(),
+                p.display()
+            ));
+        }
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| (e.path(), false)));
+            }
+        } else if meta.is_file() && meta.len() < 32 * 1024 && looks_like_private_key(&p) {
+            return Err(format!(
+                "{} is, or contains, a private key ({})",
+                root.display(),
+                p.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a small file starts like a private key, in any of the formats
+/// easySSH reads.
+fn looks_like_private_key(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 128];
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let n = f.read(&mut head).unwrap_or(0);
+    let text = String::from_utf8_lossy(&head[..n]);
+    text.contains("PRIVATE KEY-----") || text.starts_with("PuTTY-User-Key-File")
+}
+
+/// Whether a remote path an agent gave climbs with `..`. Refused, because
+/// `~/..` would unpack beside — and merge into — other people's home folders,
+/// out of reach of the `.ssh` check.
+pub fn remote_climbs(path: &str) -> bool {
+    path.split('/').any(|part| part == "..")
 }
 
 /// An agent's name for itself, as sent in `X-Agent-Name`: one short line of
@@ -297,10 +392,33 @@ mod tests {
     }
 
     #[test]
-    fn names_with_dots_must_be_the_host_itself() {
-        assert!(hijacking_name("github.com", "10.0.0.5"));
-        assert!(!hijacking_name("web.example.com", "web.example.com"));
-        assert!(!hijacking_name("web", "10.0.0.5"));
+    fn agent_aliases_can_never_be_a_real_host_name() {
+        assert_eq!(agent_alias("github.com"), "agent-github-com");
+        assert_eq!(agent_alias("Prod DB"), "agent-prod-db");
+        assert_eq!(agent_alias("..."), "agent-connection");
+        assert!(!agent_alias("a.b.c").contains('.'));
+    }
+
+    #[test]
+    fn keys_and_ssh_folders_anywhere_inside_are_found() {
+        let root = std::env::temp_dir().join(format!("easyssh-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("backup/old-home/.SSH")).unwrap();
+        std::fs::create_dir_all(root.join("project/src")).unwrap();
+        std::fs::write(root.join("project/src/main.rs"), "fn main() {}").unwrap();
+        assert!(scan_tree(&root.join("backup")).is_err(), ".ssh in any case");
+        assert!(scan_tree(&root.join("project")).is_ok());
+        std::fs::write(
+            root.join("project/deploy.pem"),
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n",
+        )
+        .unwrap();
+        assert!(
+            scan_tree(&root.join("project")).is_err(),
+            "a key by its content"
+        );
+        assert!(remote_climbs("~/../u"));
+        assert!(!remote_climbs("~/a..b"));
     }
 
     #[test]

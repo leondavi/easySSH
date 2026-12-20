@@ -157,6 +157,7 @@ mod tests {
             config_alias: None,
             customized: true,
             group: group.map(str::to_string),
+            added_by: None,
         }
     }
 

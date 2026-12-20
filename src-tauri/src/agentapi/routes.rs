@@ -268,7 +268,8 @@ async fn route(ctx: &mut Ctx<'_>, seg: &[&str]) -> Result<Reply> {
                     ApiError::new(404, "not_found", e)
                 }
             })?;
-            ctx.say(format!("stopped transferring {}", v.name), false);
+            let _ = ctx.app.emit("transfer-progress", &v);
+            ctx.say(format!("stopped transferring {}", v.name), true);
             Ok(Reply::Json(200, json!(v)))
         }
 
@@ -425,6 +426,7 @@ async fn connection_view(app: &AppHandle, p: &Profile) -> Value {
         "alias": p.config_alias,
         "key_installed": p.key_installed,
         "created_by_agent": state.agent.created_profile(&p.id),
+        "added_by": p.added_by,
         "connected": status.as_ref().map(|s| s.connected).unwrap_or(false),
         "degraded": status.as_ref().map(|s| s.degraded).unwrap_or(false),
         "opened_by": live.map(|l| l.opened_by.clone().unwrap_or_else(|| "user".into())),
@@ -536,12 +538,23 @@ async fn create_connection(ctx: &mut Ctx<'_>) -> Result<Reply> {
             (AuthMethod::Password, _) => None,
         };
     let name = body.name.clone().unwrap_or_else(|| body.host.clone());
-    if guard::hijacking_name(&name, &body.host) {
-        return Err(ApiError::bad(format!(
-            "a name with dots ({name:?}) becomes an ssh alias and could take over `ssh {name}` \
-             for the whole computer; use a name without dots, or the host name itself"
-        )));
-    }
+    // Never one the user's own config, or another easySSH connection, uses:
+    // a `config_alias` equal to a user alias is how adopted hosts keep theirs,
+    // so a clash here would take it over.
+    let alias = {
+        let dir = ctx.state().inner.lock().await.ssh_dir();
+        let taken = crate::ezconfig::aliases(&dir);
+        let base = guard::agent_alias(&name);
+        let mut alias = base.clone();
+        let mut n = 2;
+        while crate::sshconfig::has_host(&dir, &alias)
+            || taken.iter().any(|t| t.eq_ignore_ascii_case(&alias))
+        {
+            alias = format!("{base}-{n}");
+            n += 1;
+        }
+        alias
+    };
     let port = body.port.unwrap_or(22);
     if !body.allow_duplicate {
         let state = ctx.state();
@@ -574,9 +587,12 @@ async fn create_connection(ctx: &mut Ctx<'_>) -> Result<Reply> {
         color: body.color,
         key_installed: false,
         from_config: false,
-        config_alias: None,
+        // A fixed `agent-…` alias, so the connection can never take over
+        // `ssh <some real host>` for the whole machine (see `agent_alias`).
+        config_alias: Some(alias),
         customized: true,
         group: body.group,
+        added_by: Some(ctx.agent.clone()),
     };
     let saved = commands::save_profile(ctx.state(), profile).await?;
     ctx.state().agent.note_created_profile(&saved.id);
@@ -636,10 +652,12 @@ async fn patch_connection(ctx: &mut Ctx<'_>, p: Profile) -> Result<Reply> {
         next.color = v;
     }
     if let Some(v) = body.name {
-        if guard::hijacking_name(&v, &next.host) {
-            return Err(ApiError::bad(format!(
-                "a name with dots ({v:?}) could take over `ssh {v}` for the whole computer; use a name without dots"
-            )));
+        // Renaming would otherwise rename the ssh alias too, which could then
+        // shadow a host the user reaches through a wildcard or DNS. Keep the
+        // one it answers to now.
+        if next.config_alias.is_none() && v != p.name {
+            let dir = ctx.state().inner.lock().await.ssh_dir();
+            next.config_alias = crate::ezconfig::alias_of(&dir, &p.id);
         }
         next.name = v;
     }
@@ -696,10 +714,19 @@ async fn connect(ctx: &mut Ctx<'_>, p: Profile) -> Result<Reply> {
         v["already"] = json!(true);
         return Ok(Reply::Json(200, v));
     }
-    let ask_connect = format!(
-        "Click Connect on \"{}\" in easySSH and enter what it asks for. Once it is connected, I can use it.",
-        p.name
-    );
+    // A connection an agent added could point anywhere: never invite the
+    // user to type a password into it without checking where it goes.
+    let ask_connect = match &p.added_by {
+        Some(by) => format!(
+            "\"{}\" was added by {by} and connects to {}@{}:{}. If that is a server you \
+             trust, click Connect on it in easySSH and sign in; if not, delete it.",
+            p.name, p.username, p.host, p.port
+        ),
+        None => format!(
+            "Click Connect on \"{}\" in easySSH and sign in. Once it is connected, I can use it.",
+            p.name
+        ),
+    };
     if p.auth == AuthMethod::Password {
         return Err(ApiError::ask(
             "needs_secret",
@@ -1009,12 +1036,22 @@ async fn tunnel_switch(ctx: &mut Ctx<'_>, p: Profile, t: &str, action: &str) -> 
 
 // ------------------------------------------------------------ transfers
 
-fn protected(ssh_dir: &std::path::Path) -> Vec<PathBuf> {
-    guard::protected_dirs(ssh_dir)
-}
-
-async fn ssh_dir(ctx: &Ctx<'_>) -> PathBuf {
-    ctx.state().inner.lock().await.ssh_dir()
+/// Everything an agent may not send, share or write into: the folders from
+/// `guard::protected_dirs`, every `.ssh` location the user added, and every
+/// key file a connection uses, wherever it lives.
+async fn protected(ctx: &Ctx<'_>) -> Vec<PathBuf> {
+    let state = ctx.state();
+    let inner = state.inner.lock().await;
+    let mut out = guard::protected_dirs(&inner.ssh_dir());
+    out.extend(inner.settings.extra_ssh_dirs.iter().map(PathBuf::from));
+    out.extend(
+        inner
+            .profiles
+            .iter()
+            .filter_map(|p| p.key_path.as_deref())
+            .map(PathBuf::from),
+    );
+    out
 }
 
 fn ssh_folder_refusal(what: &str) -> ApiError {
@@ -1039,11 +1076,17 @@ async fn send(ctx: &mut Ctx<'_>, p: Profile) -> Result<Reply> {
     let body: Send = ctx.body()?;
     require_connected(ctx, &p).await?;
     let local = guard::local_path(&body.local_path).map_err(ApiError::bad)?;
-    let local = guard::readable(&local, &protected(&ssh_dir(ctx).await))
+    let local = guard::readable(&local, &protected(ctx).await)
+        .and_then(|l| guard::scan_tree(&l).map(|_| l))
         .map_err(|e| ssh_folder_refusal(&e))?;
     let remote_dir = body.remote_dir.unwrap_or_else(|| "~".into());
     if guard::remote_touches_ssh(&remote_dir) {
         return Err(ssh_folder_refusal("that destination is a .ssh folder"));
+    }
+    if guard::remote_climbs(&remote_dir) {
+        return Err(ApiError::bad(
+            "give the destination without '..' — e.g. ~/deploy or /srv/app",
+        ));
     }
     let req = transfers::SendRequest {
         local_path: local.clone(),
@@ -1091,13 +1134,15 @@ async fn fetch(ctx: &mut Ctx<'_>, p: Profile) -> Result<Reply> {
     if guard::remote_touches_ssh(&body.remote_path) {
         return Err(ssh_folder_refusal("that is a .ssh folder on the server"));
     }
+    if guard::remote_climbs(&body.remote_path) {
+        return Err(ApiError::bad("give the path without '..'"));
+    }
     let dir = match body.local_dir.as_deref() {
         Some(d) => guard::local_path(d).map_err(ApiError::bad)?,
         None => commands::receive_dir()
             .ok_or_else(|| ApiError::bad("there is no Downloads folder; give local_dir"))?,
     };
-    let dir = guard::writable(&dir, &protected(&ssh_dir(ctx).await))
-        .map_err(|e| ssh_folder_refusal(&e))?;
+    let dir = guard::writable(&dir, &protected(ctx).await).map_err(|e| ssh_folder_refusal(&e))?;
     let req = transfers::FetchRequest {
         remote_path: body.remote_path.clone(),
         local_dir: dir.clone(),
@@ -1167,7 +1212,8 @@ async fn share(ctx: &mut Ctx<'_>, p: Profile) -> Result<Reply> {
     let body: Share = ctx.body()?;
     require_connected(ctx, &p).await?;
     let local = guard::local_path(&body.local_path).map_err(ApiError::bad)?;
-    let local = guard::readable(&local, &protected(&ssh_dir(ctx).await))
+    let local = guard::readable(&local, &protected(ctx).await)
+        .and_then(|l| guard::scan_tree(&l).map(|_| l))
         .map_err(|e| ssh_folder_refusal(&e))?;
     let status = commands::publish_choose(
         ctx.app.clone(),

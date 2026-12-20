@@ -47,7 +47,8 @@ from web browsers are refused.
   sentence on to the user, and do not try to get the same result another way.
 - Agents **never delete keys**, never handle **passwords or passphrases**, never
   **trust a new or changed server key**, and never move files **in or out of
-  `.ssh` folders** (nor folders holding one, such as your home folder).
+  `.ssh` folders** — nor anything holding one or a private key (your home
+  folder, a backup of one), wherever it is.
 - Agents may delete only connections and tunnels **they created** in this run of
   easySSH.
 - Don't close sessions the user opened unless they asked (`force: true`).
@@ -91,7 +92,7 @@ config contain `/` and `:`) or its exact name, ignoring case.
 | --- | --- |
 | `GET /v1/connections` | All connections (`?connected=true` for open ones). |
 | `GET /v1/connections/{conn}` | One connection: settings, `connected`, `opened_by`, `reachable`, `key_login`, `tunnels`, `share`, `transfers`. |
-| `POST /v1/connections` | Create: `{"host", "username", "name"?, "port"?: 22, "auth"?: "key"\|"password", "key_path"?, "group"?, "color"?, "allow_duplicate"?}`. Key login needs a `key_path` from `GET /v1/keys`. Names with dots must equal the host (a name becomes an ssh alias). → 201 |
+| `POST /v1/connections` | Create: `{"host", "username", "name"?, "port"?: 22, "auth"?: "key"\|"password", "key_path"?, "group"?, "color"?, "allow_duplicate"?}`. Key login needs a `key_path` from `GET /v1/keys`. It answers to `ssh agent-<name>` in a terminal (`alias` in the reply). → 201 |
 | `PATCH /v1/connections/{conn}` | Change `name`, `auth`, `key_path`, `group`, `color`; `host`, `port`, `username` only on connections you created. |
 | `DELETE /v1/connections/{conn}` | Only connections you created. → 204 |
 | `POST /v1/connections/{conn}/connect` | `{}`. Key-login connections only, to hosts already in known_hosts. Password logins, passphrase keys and first contacts → `ask_user`. |
@@ -104,7 +105,7 @@ config contain `/` and `:`) or its exact name, ignoring case.
 
 | | |
 | --- | --- |
-| `POST /v1/connections/{conn}/send` | `{"local_path", "remote_dir"?: "~", "compress"?: null\|"zip"\|"tar.gz", "overwrite"?: false}` → 202 with a transfer. Folders are merged into a folder of the same name (nothing there is deleted). With `compress`, the item arrives packed as `<name>.zip` / `<name>.tar.gz`; an existing archive is only replaced with `overwrite`. |
+| `POST /v1/connections/{conn}/send` | `{"local_path", "remote_dir"?: "~", "compress"?: null\|"zip"\|"tar.gz", "overwrite"?: false}` → 202 with a transfer. Refused if it holds a `.ssh` folder or a private key; paths may not contain `..`. Folders are merged into a folder of the same name (nothing there is deleted). With `compress`, the item arrives packed as `<name>.zip` / `<name>.tar.gz`; an existing archive is only replaced with `overwrite`. |
 | `POST /v1/connections/{conn}/fetch` | `{"remote_path", "local_dir"?: Downloads}` → 202 with a transfer. `remote_path` must name a file or folder (not `~` or `/`). Never replaces something already on this computer. |
 | `GET /v1/transfers` | Running transfers, then the last 20 finished. |
 | `GET /v1/transfers/{id}?wait=30` | One transfer; with `wait` (0-60 s), returns when it ends or the wait runs out. |

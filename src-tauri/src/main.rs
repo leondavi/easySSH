@@ -442,8 +442,6 @@ fn main() {
             let state = app.state::<AppState>();
             let enabled = state.inner.blocking_lock().settings.agent_api;
             state.agent.set_enabled(enabled);
-            // A file left by a crash would point agents at a dead port.
-            agentapi::remove_discovery();
             // A logout or `kill` sends SIGTERM, which skips the exit event
             // below; quit properly instead, so the files go with the app.
             #[cfg(unix)]

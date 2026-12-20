@@ -76,6 +76,7 @@ Connections are addressed by `id` (URL-encoded) or exact name: `/v1/connections/
   → it is at `http://127.0.0.1:8080`.
 - **Create a connection:** `ez GET /v1/keys` (or `ez POST /v1/keys '{"name":"id_ed25519_work"}'`),
   then `ez POST /v1/connections '{"name":"web","host":"203.0.113.7","username":"deploy","key_path":"<path>"}'`.
+  It answers to `ssh agent-web` in a terminal (the reply's `alias`).
   Installing the key on the server needs the user's password, so ask them to
   click **Set Up…** in easySSH (or add the public key from `GET /v1/keys/public?path=`
   yourself over a session that already works).
@@ -87,7 +88,8 @@ Connections are addressed by `id` (URL-encoded) or exact name: `/v1/connections/
 - easySSH refuses to agents: deleting keys, deleting connections or tunnels they
   didn't create, anything needing a password or passphrase, trusting a new or
   changed server key, editing the user's ssh config, switching `.ssh` locations,
-  and moving files in or out of `.ssh` folders (or folders holding one, like home).
+  and moving files in or out of `.ssh` folders — or anything holding one or a
+  private key, like a home folder or a backup of one.
 - `run` refuses commands that would change keys, `authorized_keys` or the SSH
   server, or delete a home folder. Don't rephrase them to slip through.
 - Don't disconnect sessions the user opened unless they asked (`{"force":true}`).

@@ -274,9 +274,14 @@ async function runTransfer(p, direction) {
   }
 }
 
-/** Store a transfer's latest state and redraw what shows it. */
+/** Store a transfer's latest state and redraw what shows it. A view saying
+ *  "running" never replaces the same transfer's final state: the reply to
+ *  Start or Stop can arrive after the event saying it already ended. */
 function noteTransfer(view) {
-  state.transfers.set(xferKey(view.profile_id, view.direction), view);
+  const key = xferKey(view.profile_id, view.direction);
+  const known = state.transfers.get(key);
+  if (known && known.id === view.id && !isRunning(known) && isRunning(view)) return;
+  state.transfers.set(key, view);
   const p = selected();
   if (p && p.id === view.profile_id) renderFilesLive(p);
 }
@@ -517,13 +522,7 @@ for (const btn of document.querySelectorAll("[data-copy]")) {
 
 invoke("default_receive_dir").then((d) => { state.receiveDir = d; renderDetail(); }).catch(() => {});
 
-listen("transfer-progress", (e) => {
-  const view = e.payload;
-  const known = transferOf(view.profile_id, view.direction);
-  // A late progress event must not bring a finished transfer back to life.
-  if (known && known.id === view.id && !isRunning(known)) return;
-  noteTransfer(view);
-});
+listen("transfer-progress", (e) => noteTransfer(e.payload));
 
 listen("transfer-finished", (e) => {
   const t = e.payload;

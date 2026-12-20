@@ -176,6 +176,15 @@ pub fn aliases(dir: &Path) -> Vec<String> {
     parse(&path_for(dir)).into_iter().map(|e| e.alias).collect()
 }
 
+/// The `Host` alias a saved connection answers to in this directory.
+pub fn alias_of(dir: &Path, profile_id: &str) -> Option<String> {
+    sidecar::load(dir)
+        .0
+        .into_iter()
+        .find(|m| m.id == profile_id)
+        .map(|m| m.alias)
+}
+
 /// Every connection easySSH owns in this `.ssh` directory.
 pub fn load(dir: &Path) -> Vec<Profile> {
     let (metas, _) = sidecar::load(dir);
@@ -217,6 +226,7 @@ pub fn load(dir: &Path) -> Vec<Profile> {
                 // it only gets here because they saved or imported it.
                 customized: true,
                 group: meta.and_then(|m| m.group.clone()),
+                added_by: meta.and_then(|m| m.added_by.clone()),
             }
         })
         .collect()
@@ -372,6 +382,7 @@ pub fn save(dir: &Path, profiles: &[Profile], layout: &SidebarLayout) -> io::Res
                 .group
                 .clone()
                 .or_else(|| layout.config_groups.get(&p.id).cloned()),
+            added_by: p.added_by.clone(),
         });
     }
 

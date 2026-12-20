@@ -31,6 +31,10 @@ const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 /// Most requests handled at once (after authentication). A long poll on a
 /// transfer holds one for up to a minute.
 pub const MAX_IN_FLIGHT: usize = 16;
+/// Most connections open at once, authenticated or not. Beyond it new ones
+/// are closed straight away, so no local user can exhaust easySSH's memory or
+/// file handles by opening sockets.
+pub const MAX_CONNECTIONS: usize = 64;
 
 /// A parsed request.
 #[derive(Debug, Clone, Default)]
@@ -139,7 +143,10 @@ pub async fn write_response<S: AsyncWrite + Unpin>(stream: &mut S, resp: &Respon
 }
 
 /// Read and parse one request, or the response that refuses it.
-async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, Response> {
+async fn read_request<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    check: Option<(u16, &str)>,
+) -> Result<Request, Response> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
     let head_len = loop {
@@ -217,6 +224,19 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, R
     if length > MAX_BODY {
         return Err(Response::error(413, "too_large", "the body is too large"));
     }
+    // Who is asking is settled from the head alone, before reading a body:
+    // a local user without the token must not make easySSH buffer a
+    // megabyte per connection.
+    if let Some(port_token) = check {
+        let head = Request {
+            method: method.clone(),
+            headers: headers.clone(),
+            ..Default::default()
+        };
+        if let Some(resp) = refuse_head(&head, port_token.0, port_token.1) {
+            return Err(resp);
+        }
+    }
     let mut body = buf[head_len..].to_vec();
     while body.len() < length {
         let n = stream
@@ -255,8 +275,8 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, R
     })
 }
 
-/// Checks 1-4 from the module comment. `None` lets the request through.
-pub fn refuse(req: &Request, port: u16, token: &str) -> Option<Response> {
+/// Checks 1-3 from the module comment, which need only the head.
+fn refuse_head(req: &Request, port: u16, token: &str) -> Option<Response> {
     let host = req.header("host").unwrap_or("").to_ascii_lowercase();
     if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
         return Some(Response::error(
@@ -289,6 +309,14 @@ pub fn refuse(req: &Request, port: u16, token: &str) -> Option<Response> {
         r.extra.push(("WWW-Authenticate", "Bearer".into()));
         return Some(r);
     }
+    None
+}
+
+/// Checks 1-4 from the module comment. `None` lets the request through.
+pub fn refuse(req: &Request, port: u16, token: &str) -> Option<Response> {
+    if let Some(r) = refuse_head(req, port, token) {
+        return Some(r);
+    }
     if !req.body.is_empty()
         && !req
             .header("content-type")
@@ -317,7 +345,12 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     limit: Arc<Semaphore>,
     handler: Handler,
 ) {
-    let req = match tokio::time::timeout(REQUEST_DEADLINE, read_request(&mut stream)).await {
+    let req = match tokio::time::timeout(
+        REQUEST_DEADLINE,
+        read_request(&mut stream, Some((port, &token))),
+    )
+    .await
+    {
         Ok(Ok(req)) => req,
         Ok(Err(resp)) => return write_response(&mut stream, &resp).await,
         Err(_) => {
