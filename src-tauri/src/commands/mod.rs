@@ -10,6 +10,7 @@ use crate::model::{ProbeStatus, SessionStatus};
 use crate::ssh;
 use crate::state::AppState;
 
+mod agents;
 mod desktop;
 mod files;
 mod groups;
@@ -22,6 +23,7 @@ mod ssh_config;
 mod terminals;
 mod tunnels;
 
+pub use agents::*;
 pub use desktop::*;
 pub use files::*;
 pub use groups::*;

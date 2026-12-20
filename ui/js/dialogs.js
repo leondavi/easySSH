@@ -434,8 +434,16 @@ function keysSheet() {
             h("span", { class: "tunnel-path mono key-fp", text: k.fingerprint }),
             k.comment ? h("span", { class: "tunnel-path key-line", title: k.comment, text: k.comment }) : null),
           h("div", { class: "key-actions" },
+          // The place to delete or move a key: easySSH itself never deletes
+          // one, and the agent API sends people here when asked to.
+          h("button", {
+            class: "btn btn-plain btn-small", text: "Show in Folder",
+            title: `Show ${k.path} in the file manager`,
+            onclick: () => invoke("reveal_key", { path: k.path }).catch(fail),
+          }),
           h("button", {
             class: "btn btn-plain btn-small", text: "Show",
+            title: "Show the public key",
             onclick: () => showPublicKeySheet(k.path),
           }),
           h("button", {

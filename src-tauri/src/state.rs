@@ -79,6 +79,9 @@ pub struct LiveSession {
     /// still matches, so it never acts on a session the user has since closed
     /// and reopened under the same connection id.
     pub generation: u64,
+    /// The agent that opened this session, as it named itself; `None` when
+    /// the user did. An agent is asked not to close a session it did not open.
+    pub opened_by: Option<String>,
 }
 
 /// Source of `LiveSession::generation`.
@@ -100,6 +103,7 @@ impl LiveSession {
             next_restore: None,
             publication: None,
             generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            opened_by: None,
         }
     }
 }
@@ -475,6 +479,8 @@ pub struct AppState {
     pub sweeping: Mutex<()>,
     /// Sends and fetches in flight, for the window and the agent API alike.
     pub transfers: crate::transfers::Registry,
+    /// The local Agents API: whether it is listening, and what agents did.
+    pub agent: crate::agentapi::Control,
 }
 
 impl AppState {
@@ -497,6 +503,7 @@ impl AppState {
             inner: Mutex::new(inner),
             sweeping: Mutex::new(()),
             transfers: Default::default(),
+            agent: Default::default(),
         }
     }
 }

@@ -49,6 +49,18 @@ pub fn pin_for(path: &Path, host: &str, port: u16, presented: &PublicKey) -> std
     Ok(pin_in(&text, host, port, presented))
 }
 
+/// Whether any plain line in the known_hosts file at `path` names
+/// `host:port` — that is, whether connecting would be a first contact. For
+/// the agent API, which leaves first contacts to the user.
+pub fn is_pinned(path: &Path, host: &str, port: u16) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.lines()
+        .filter_map(Line::parse)
+        .any(|line| line.marker.is_none() && host_matches(line.hosts, host, port))
+}
+
 /// `pin_for` on the file's text.
 pub fn pin_in(text: &str, host: &str, port: u16, presented: &PublicKey) -> Pin {
     let mut matched = false;

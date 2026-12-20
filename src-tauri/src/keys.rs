@@ -336,10 +336,39 @@ pub fn generate(
     if name.contains('/') || name.contains('\\') || name.contains("..") {
         return Err(anyhow!("the key name must be a plain file name"));
     }
+    // Files in a .ssh folder that are not keys, and must never be written
+    // over by one; a hidden name would be a key nobody can find.
+    const RESERVED: &[&str] = &[
+        "config",
+        "known_hosts",
+        "known_hosts.old",
+        "authorized_keys",
+        "authorized_keys2",
+        "environment",
+        "rc",
+        "ez_config",
+        "ez_config.json",
+    ];
+    if name.starts_with('.')
+        || name.ends_with(".pub")
+        || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name))
+        || name.chars().any(|c| c.is_control())
+    {
+        return Err(anyhow!(
+            "\"{name}\" can't be used as a key name; try something like id_ed25519_work"
+        ));
+    }
+    if comment.chars().any(|c| c.is_control()) {
+        return Err(anyhow!("the comment must be one line"));
+    }
     ensure_dir(dir)?;
     let path = dir.join(name);
-    if path.exists() {
+    if fs::symlink_metadata(&path).is_ok() {
         return Err(anyhow!("{} already exists", path.display()));
+    }
+    // The public half is written beside it; never over someone else's.
+    if fs::symlink_metadata(pub_path_for(&path)).is_ok() {
+        return Err(anyhow!("{} already exists", pub_path_for(&path).display()));
     }
 
     let algorithm = algorithm_from_str(algorithm)?;

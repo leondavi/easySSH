@@ -365,18 +365,9 @@ pub async fn find_working_key(
     Ok(None)
 }
 
-/// Connect a profile, taking the secret the UI collected for it.
-pub async fn connect_profile(
-    profile: &Profile,
-    secret: Option<&str>,
-    known_hosts: &Path,
-) -> Result<Session> {
-    connect_profile_with(profile, secret, known_hosts, HostKeyPolicy::LearnUnknown).await
-}
-
-/// As `connect_profile`, with an explicit host key policy. Reconnects nobody is
-/// watching use `RequireKnown`, so a secret is never handed to a host the user
-/// has not seen.
+/// Connect a profile, taking the secret the UI collected for it, under an
+/// explicit host key policy. Reconnects nobody is watching, and agents, use
+/// `RequireKnown`, so a secret is never handed to a host the user has not seen.
 pub async fn connect_profile_with(
     profile: &Profile,
     secret: Option<&str>,

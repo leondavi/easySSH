@@ -286,6 +286,10 @@ pub struct Settings {
     /// picker, beyond the ones easySSH finds on its own. Absolute paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_ssh_dirs: Vec<String>,
+    /// Whether the local Agents API is switched on. Off until the user turns
+    /// it on from the window; agents cannot change it.
+    #[serde(default)]
+    pub agent_api: bool,
 }
 
 /// How the sidebar sorts connections.
@@ -338,6 +342,7 @@ impl Default for Settings {
             terminal: None,
             profile_order: Vec::new(),
             extra_ssh_dirs: Vec::new(),
+            agent_api: false,
         }
     }
 }

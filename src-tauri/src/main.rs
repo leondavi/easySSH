@@ -1,6 +1,7 @@
 // Keep the console window from appearing behind the UI on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agentapi;
 mod commands;
 mod ezconfig;
 mod hostpin;
@@ -421,14 +422,63 @@ fn main() {
             commands::publish_new_link,
             commands::publish_clear,
             commands::set_auto_restore_tunnels,
+            commands::agent_api_status,
+            commands::set_agent_api,
+            commands::rotate_agent_token,
+            commands::agent_prompt,
+            commands::agent_activity,
+            commands::agent_skill_text,
+            commands::install_agent_skill,
+            commands::reveal_key,
         ])
         .setup(|app| {
             watch_ssh_config(app.handle().clone());
             watch_reachability(app.handle().clone());
             watch_key_auth(app.handle().clone());
             watch_tunnels(app.handle().clone());
+            // Agent access stays on across launches once the user has turned
+            // it on, with a new port and token each time. A failure to start
+            // is shown in the window, never a failed launch.
+            let state = app.state::<AppState>();
+            let enabled = state.inner.blocking_lock().settings.agent_api;
+            state.agent.set_enabled(enabled);
+            // A file left by a crash would point agents at a dead port.
+            agentapi::remove_discovery();
+            // A logout or `kill` sends SIGTERM, which skips the exit event
+            // below; quit properly instead, so the files go with the app.
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let (Ok(mut term), Ok(mut int)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = term.recv() => {}
+                        _ = int.recv() => {}
+                    }
+                    agentapi::remove_discovery();
+                    handle.exit(0);
+                });
+            }
+            if enabled {
+                if let Err(e) = agentapi::start(app.handle()) {
+                    log::warn!("the agent API could not start: {e}");
+                }
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("easySSH failed to start");
+        .build(tauri::generate_context!())
+        .expect("easySSH failed to start")
+        .run(|_app, event| {
+            // Nothing should keep pointing at a closed port, or keep a token
+            // on disk, once easySSH has quit.
+            if let tauri::RunEvent::Exit = event {
+                agentapi::remove_discovery();
+            }
+        });
 }

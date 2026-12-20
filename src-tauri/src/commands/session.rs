@@ -19,6 +19,31 @@ pub async fn connect(
     profile_id: String,
     secret: Option<String>,
 ) -> Result<SessionStatus, String> {
+    // The user is watching, so a host seen for the first time is learned and
+    // its fingerprint shown.
+    open_session(
+        &app,
+        &state,
+        &profile_id,
+        secret,
+        ssh::HostKeyPolicy::LearnUnknown,
+        None,
+    )
+    .await
+}
+
+/// Open a session for a connection. Shared by the window's Connect and the
+/// agent API, which passes `RequireKnown` (a first contact is the user's to
+/// make) and its own name as `opened_by`.
+pub(crate) async fn open_session(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: &str,
+    secret: Option<String>,
+    policy: ssh::HostKeyPolicy,
+    opened_by: Option<String>,
+) -> Result<SessionStatus, String> {
+    let profile_id = profile_id.to_string();
     let (profile, known_hosts) = {
         let inner = state.inner.lock().await;
         if inner.sessions.contains_key(&profile_id) {
@@ -33,17 +58,18 @@ pub async fn connect(
 
     if profile.auth == AuthMethod::Key {
         if let Some(path) = profile.key_path.as_deref() {
-            tidy_key(&app, path);
+            tidy_key(app, path);
         }
     }
 
-    let session = match ssh::connect_profile(&profile, secret.as_deref(), &known_hosts).await {
-        Ok(session) => session,
-        Err(e) => {
-            note_host_key_change(&app, &state, &profile_id, &e).await;
-            return Err(anyhow_err(e));
-        }
-    };
+    let session =
+        match ssh::connect_profile_with(&profile, secret.as_deref(), &known_hosts, policy).await {
+            Ok(session) => session,
+            Err(e) => {
+                note_host_key_change(app, state, &profile_id, &e).await;
+                return Err(anyhow_err(e));
+            }
+        };
     // Got through the handshake, so whatever key problem was on record is fixed.
     let had_change = {
         let mut inner = state.inner.lock().await;
@@ -52,7 +78,7 @@ pub async fn connect(
         had
     };
     if had_change {
-        emit_probes(&app, &state).await;
+        emit_probes(app, state).await;
     }
     let remote_description = ssh::describe_remote(&session.handle).await;
 
@@ -60,6 +86,7 @@ pub async fn connect(
     // after the transport drops without prompting the user again. In memory
     // only, and gone the moment they disconnect.
     let mut live = LiveSession::new(session, remote_description, secret);
+    live.opened_by = opened_by;
 
     // Bring up anything marked auto-start. A tunnel that cannot bind is reported
     // but does not fail the connection itself.
@@ -70,7 +97,7 @@ pub async fn connect(
         .cloned()
         .collect();
     for spec in auto {
-        match spawn_tunnel(&app, &live, spec.clone(), None).await {
+        match spawn_tunnel(app, &live, spec.clone(), None).await {
             Ok(running) => {
                 // Only a forward that actually came up is one to put back later.
                 // Marking a failed start as wanted would make the restore lamp
