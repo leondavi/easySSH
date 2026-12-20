@@ -422,15 +422,16 @@ async function knownHostsSheet() {
 
 function keysSheet() {
   sheet((host, close) => {
+    host.classList.add("sheet-wide");
     const rows = state.keys.length
       ? state.keys.map((k) => h("div", { class: "tunnel-row key-row" },
-          // Fingerprints have no spaces to wrap at, so they are cut off with
-          // an ellipsis instead of running under the buttons; the whole value
-          // is in the tooltip and behind Show.
+          // Fingerprints have no spaces to wrap at, so they are told to break
+          // anywhere (people compare them, so none of it is hidden); names
+          // and comments are cut off with an ellipsis, the whole in a tooltip.
           h("div", { class: "tunnel-main key-main" },
             h("span", { class: "tunnel-name key-line", title: k.path,
                         text: `${k.name}  ·  ${k.algorithm}${k.encrypted ? "  ·  passphrase" : ""}` }),
-            h("span", { class: "tunnel-path mono key-line", title: k.fingerprint, text: k.fingerprint }),
+            h("span", { class: "tunnel-path mono key-fp", text: k.fingerprint }),
             k.comment ? h("span", { class: "tunnel-path key-line", title: k.comment, text: k.comment }) : null),
           h("div", { class: "key-actions" },
           h("button", {
@@ -441,9 +442,7 @@ function keysSheet() {
             class: "btn btn-plain btn-small", text: "Copy",
             onclick: async () => {
               try {
-                const text = await invoke("public_key_text", { path: k.path });
-                await navigator.clipboard.writeText(text);
-                toast("Public key copied");
+                copyText(await invoke("public_key_text", { path: k.path }), "Public key copied");
               } catch (e) { fail(e); }
             },
           }))))

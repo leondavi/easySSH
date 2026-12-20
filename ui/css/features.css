@@ -129,6 +129,17 @@
 /* ── files: send, fetch, share ────────────────────────────────────────── */
 
 .files-tabs { margin: 12px 0 4px; }
+.files-tabs button { display: inline-flex; align-items: center; }
+
+/* A lamp on a Files tab (and on the collapsed card): the sidebar's compact
+   lamp, so it reads as the same kind of signal. */
+.tab-led {
+  width: 7px; height: 7px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--led, var(--text-3)) 20%, transparent);
+}
+.files-tabs .tab-led { margin-right: 6px; }
+.card-head .tab-led { margin-left: auto; margin-right: 2px; }
+.card-head .tab-led + .badge { margin-left: 8px; }
 
 .files-pane { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
 
@@ -136,7 +147,7 @@
   display: flex; align-items: center; gap: 8px;
   padding: 5px 0;
 }
-.xfer-row > label {
+.xfer-row > label:not(.checkbox) {
   flex: none; width: 64px;
   font-size: 12.5px; color: var(--text-2);
   text-align: right;
@@ -170,6 +181,10 @@
   background: color-mix(in srgb, var(--crab) 14%, transparent);
 }
 
+.xfer-options { padding: 0 0 2px; gap: 12px; flex-wrap: wrap; }
+.xfer-options .xfer-spacer { flex: none; width: 64px; }
+.xfer-options .checkbox { margin-top: 0; }
+
 .xfer-actions {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 6px 0 0 72px;
@@ -178,10 +193,15 @@
 
 /* Progress: the crab's gloss, with a sheen that travels while work is under
    way and an indeterminate sweep when the size is not known yet. */
+.progress-box { margin: 10px 0 2px 72px; display: flex; flex-direction: column; gap: 5px; }
+.progress-what {
+  font-size: 11.5px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .progress {
   display: flex; align-items: center; gap: 10px;
-  margin: 10px 0 2px 72px;
 }
+.progress .btn { flex: none; }
 .progress-track {
   position: relative;
   flex: 1;

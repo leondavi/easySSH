@@ -1,12 +1,15 @@
 //! Sending and receiving files and folders, and browsing the remote side.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, State};
 
 use super::anyhow_err;
 use crate::ssh;
+use crate::state::AppState;
+use crate::transfer::{self, ArchiveFormat};
+use crate::transfers::{self, TransferView};
 
 // ------------------------------------------------------------------- files
 
@@ -19,68 +22,60 @@ async fn live_handle(
     crate::restore::usable_handle(app, profile_id).await
 }
 
-/// Forward transfer progress to the UI, at most ten times a second. A large
-/// folder moves in thousands of chunks, and an event per chunk would only
-/// flood the page with repaints nobody can see.
-fn progress_reporter(
-    app: &AppHandle,
-    profile_id: &str,
-    direction: &'static str,
-) -> impl Fn(crate::transfer::Progress) {
-    let app = app.clone();
-    let profile_id = profile_id.to_string();
-    let last = std::sync::Mutex::new((std::time::Instant::now(), ""));
-    move |p: crate::transfer::Progress| {
-        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-        let phase_changed = last.1 != p.phase;
-        if !phase_changed && last.0.elapsed() < std::time::Duration::from_millis(100) {
-            return;
-        }
-        *last = (std::time::Instant::now(), p.phase);
-        let _ = app.emit(
-            "transfer-progress",
-            serde_json::json!({
-                "profile_id": profile_id,
-                "direction": direction,
-                "phase": p.phase,
-                "done": p.done,
-                "total": p.total,
-            }),
-        );
-    }
-}
-
-/// Send a local file or folder into a directory on the server.
+/// Start sending a local file or folder into a directory on the server.
+/// Returns at once; progress and the result arrive as `transfer-progress` and
+/// `transfer-finished` events.
 #[tauri::command]
-pub async fn send_path(
+pub async fn start_send(
     app: AppHandle,
     profile_id: String,
     local_path: String,
     remote_dir: String,
-) -> Result<crate::transfer::Outcome, String> {
-    let handle = live_handle(&app, &profile_id).await?;
-    let progress = progress_reporter(&app, &profile_id, "send");
-    crate::transfer::send(&handle, Path::new(&local_path), &remote_dir, progress)
-        .await
-        .map_err(anyhow_err)
+    compress: Option<ArchiveFormat>,
+) -> Result<TransferView, String> {
+    let req = transfers::SendRequest {
+        local_path: PathBuf::from(local_path),
+        remote_dir,
+        opts: transfer::SendOptions {
+            compress,
+            refuse_ssh_dir: false,
+            // The window says "a file with that name there is replaced".
+            replace_archive: true,
+        },
+    };
+    transfers::start_send(&app, &profile_id, req, None).await
 }
 
-/// Fetch a remote file or folder into a directory on this machine.
+/// Start fetching a remote file or folder into a folder on this machine.
 #[tauri::command]
-pub async fn receive_path(
+pub async fn start_fetch(
     app: AppHandle,
     profile_id: String,
     remote_path: String,
     local_dir: String,
-) -> Result<crate::transfer::Outcome, String> {
-    if local_dir.trim().is_empty() {
-        return Err("choose a folder on this computer to save into".into());
-    }
-    let handle = live_handle(&app, &profile_id).await?;
-    let progress = progress_reporter(&app, &profile_id, "receive");
-    crate::transfer::receive(&handle, &remote_path, Path::new(&local_dir), progress)
-        .await
-        .map_err(anyhow_err)
+) -> Result<TransferView, String> {
+    let req = transfers::FetchRequest {
+        remote_path,
+        local_dir: PathBuf::from(local_dir.trim()),
+        opts: transfer::FetchOptions::default(),
+    };
+    transfers::start_fetch(&app, &profile_id, req, None).await
+}
+
+/// Ask a transfer to stop.
+#[tauri::command]
+pub fn stop_transfer(
+    state: State<'_, AppState>,
+    transfer_id: String,
+) -> Result<TransferView, String> {
+    state.transfers.stop(&transfer_id)
+}
+
+/// The transfers running now and the last few finished, so the window can
+/// catch up after it reloads.
+#[tauri::command]
+pub fn list_transfers(state: State<'_, AppState>) -> Vec<TransferView> {
+    state.transfers.list()
 }
 
 /// List a directory on the server, for browsing to a file or a destination.
@@ -99,10 +94,21 @@ pub async fn list_remote_dir(
 /// Where received files go unless the user picks somewhere else.
 #[tauri::command]
 pub fn default_receive_dir() -> String {
-    dirs::download_dir()
-        .or_else(dirs::home_dir)
+    receive_dir()
         .map(|d| d.display().to_string())
         .unwrap_or_default()
+}
+
+/// The Downloads folder, created if it is missing — never the home folder
+/// itself. Fetching straight into home put whatever arrived beside the user's
+/// shell and ssh configuration; an empty answer makes the user choose.
+pub(crate) fn receive_dir() -> Option<PathBuf> {
+    if let Some(d) = dirs::download_dir() {
+        return Some(d);
+    }
+    let d = dirs::home_dir()?.join("Downloads");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
 }
 
 /// Ask the user for a file or a folder on this machine.

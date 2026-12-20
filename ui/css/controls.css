@@ -361,7 +361,9 @@ input, select, textarea { user-select: text; }
    fingerprints: clip them so they never run under the buttons. */
 .key-main { overflow: hidden; }
 .key-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-fp { display: block; overflow-wrap: anywhere; }
 .key-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.key-actions .btn { flex: none; }
 
 .muted-row { font-size: 12px; color: var(--text-3); padding: 6px 2px; }
 

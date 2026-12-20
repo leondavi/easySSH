@@ -18,6 +18,7 @@ mod terminal;
 #[cfg(test)]
 mod testserver;
 mod transfer;
+mod transfers;
 mod tunnels;
 
 use std::time::{Duration, SystemTime};
@@ -407,8 +408,10 @@ fn main() {
             commands::app_version,
             commands::restore_tunnels,
             commands::detect_passwordless,
-            commands::send_path,
-            commands::receive_path,
+            commands::start_send,
+            commands::start_fetch,
+            commands::stop_transfer,
+            commands::list_transfers,
             commands::list_remote_dir,
             commands::default_receive_dir,
             commands::pick_local_path,

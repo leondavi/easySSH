@@ -156,6 +156,9 @@ pub async fn disconnect(
     state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<(), String> {
+    // Transfers on it stop first, so each reports "stopped" rather than a
+    // channel error when the session goes.
+    state.transfers.cancel_profile(&profile_id);
     let live = state.inner.lock().await.sessions.remove(&profile_id);
     if let Some(live) = live {
         for (_, tunnel) in live.tunnels {

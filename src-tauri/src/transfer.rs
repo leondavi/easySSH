@@ -10,16 +10,33 @@
 //! the channel. That costs a little disk space for the length of the transfer,
 //! and buys an honest progress bar: the total is known before the first byte is
 //! sent.
+//!
+//! # Stopping, and never leaving half a transfer behind
+//!
+//! A transfer can be stopped at any point until it *commits* (see [`Control`]).
+//! Neither side ever writes into the destination before then:
+//!
+//! * a send streams into a hidden temporary file beside the destination, and
+//!   the server only unpacks (or renames) it once its size matches what was
+//!   sent — sshd does not signal a command whose channel closes, it just sees
+//!   end of input, so the size check is what tells a stopped upload from a
+//!   finished one;
+//! * a fetch lands in a private temporary archive here, and is unpacked into a
+//!   staging folder inside the destination before being moved into place.
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use russh::client::Handle;
 use russh::ChannelMsg;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
 
 use crate::ssh::Client;
 
@@ -27,15 +44,22 @@ use crate::ssh::Client;
 /// window full, small enough that progress moves smoothly.
 const CHUNK: usize = 256 * 1024;
 
+/// How long a stopped transfer waits for the server to acknowledge the closed
+/// channel before giving up on it. A server that never answers must not keep
+/// the task — and the "Stopping…" state — alive for ever.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
 /// Where a transfer has got to, for the progress bar.
 #[derive(Debug, Clone, Serialize)]
 pub struct Progress {
-    /// `packing`, `sending`, `receiving` or `unpacking`.
+    /// `packing`, `sending`, `finishing`, `receiving` or `unpacking`.
     pub phase: &'static str,
     pub done: u64,
-    /// `None` when the size is not known in advance — a download, whose
-    /// compressed size only the server finds out as it goes.
+    /// `None` when the size is not known in advance.
     pub total: Option<u64>,
+    /// True when `total` is an estimate (a fetch's size, guessed from `du` on
+    /// the server, or a folder's packed size, guessed from its files).
+    pub estimated: bool,
 }
 
 /// What a finished transfer did, for the confirmation the UI shows.
@@ -48,6 +72,54 @@ pub struct Outcome {
     pub names: Vec<String>,
     /// Compressed bytes that crossed the wire.
     pub bytes: u64,
+    /// For a send with compression: the archive's file name on the server.
+    pub archive: Option<String>,
+}
+
+/// The archive a compressed send leaves on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArchiveFormat {
+    #[serde(rename = "zip")]
+    Zip,
+    #[serde(rename = "tar.gz")]
+    TarGz,
+}
+
+impl ArchiveFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            ArchiveFormat::Zip => "zip",
+            ArchiveFormat::TarGz => "tar.gz",
+        }
+    }
+}
+
+/// How a send behaves.
+#[derive(Debug, Clone, Default)]
+pub struct SendOptions {
+    /// Leave the item packed as one archive instead of unpacking it.
+    pub compress: Option<ArchiveFormat>,
+    /// Refuse a destination inside a `.ssh` folder on the server — checked
+    /// there, after `~` and links resolve. Set for sends an agent asked for.
+    pub refuse_ssh_dir: bool,
+    /// In compress mode, replace an archive of the same name already there.
+    pub replace_archive: bool,
+}
+
+/// How a fetch behaves.
+#[derive(Debug, Clone)]
+pub struct FetchOptions {
+    /// Replace (merge into) an item of the same name already in the local
+    /// folder. Off for agents: they are told to ask instead.
+    pub replace_existing: bool,
+}
+
+impl Default for FetchOptions {
+    fn default() -> Self {
+        Self {
+            replace_existing: true,
+        }
+    }
 }
 
 /// One entry in a remote directory listing.
@@ -62,6 +134,98 @@ pub struct RemoteEntry {
 pub struct RemoteListing {
     pub path: String,
     pub entries: Vec<RemoteEntry>,
+}
+
+// ------------------------------------------------------------ stop / commit
+
+/// The error a stopped transfer ends with, so callers can tell a stop the
+/// user asked for from a failure.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+fn cancelled() -> anyhow::Error {
+    anyhow::Error::new(Cancelled)
+}
+
+/// Whether an error is a transfer that was stopped on request.
+pub fn is_cancelled(e: &anyhow::Error) -> bool {
+    e.is::<Cancelled>()
+}
+
+const RUNNING: u8 = 0;
+const STOPPING: u8 = 1;
+const COMMITTED: u8 = 2;
+
+/// Stopping a transfer, and the point after which it can no longer be stopped.
+///
+/// A stop and the commit race each other through one atomic, so exactly one of
+/// them wins: either the stop lands first and the transfer gives up before
+/// anything reaches the destination, or the commit lands first and the stop is
+/// refused ("finishing — it can't be stopped now"). Without that, a stop
+/// pressed just after the last byte left could report "nothing was changed"
+/// while the server went on to unpack a complete upload.
+#[derive(Debug, Default)]
+pub struct Control {
+    state: AtomicU8,
+    token: CancellationToken,
+}
+
+impl Control {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Ask the transfer to stop. False when it has already committed.
+    pub fn request_stop(&self) -> bool {
+        match self
+            .state
+            .compare_exchange(RUNNING, STOPPING, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => {
+                self.token.cancel();
+                true
+            }
+            Err(STOPPING) => true,
+            Err(_) => false,
+        }
+    }
+
+    /// Claim the point of no return. False when a stop got there first.
+    pub fn commit(&self) -> bool {
+        self.state
+            .compare_exchange(RUNNING, COMMITTED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STOPPING
+    }
+
+    pub fn is_committed(&self) -> bool {
+        self.state.load(Ordering::Acquire) == COMMITTED
+    }
+
+    /// Resolves once a stop has been requested.
+    pub async fn stopped(&self) {
+        self.token.cancelled().await
+    }
+
+    /// Fail with [`Cancelled`] if a stop has been requested.
+    fn check(&self) -> Result<()> {
+        if self.is_stopping() {
+            Err(cancelled())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 // ----------------------------------------------------------------- quoting
@@ -93,13 +257,13 @@ pub fn remote_path(p: &str) -> String {
 /// The name the server's `basename` gives a remote path, when it can be told
 /// from here: `None` for `~`, `.`, `..` and the like, which only the server
 /// can resolve.
-fn expected_name(remote: &str) -> Option<String> {
+pub fn expected_name(remote: &str) -> Option<String> {
     let last = remote.trim().trim_end_matches('/').rsplit('/').next()?;
     (!last.is_empty() && !matches!(last, "~" | "." | "..")).then(|| last.to_string())
 }
 
 /// The name a path is known by at the far end: its last component.
-fn leaf_name(path: &Path) -> Result<String> {
+pub fn leaf_name(path: &Path) -> Result<String> {
     path.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
@@ -125,12 +289,94 @@ pub fn create_private(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Packing progress, shared between the blocking packer and the async task
+/// that reports it.
+#[derive(Debug, Default)]
+pub struct Meter {
+    pub done: AtomicU64,
+    /// 0 while unknown.
+    pub total: AtomicU64,
+}
+
+/// Counts the bytes going through it into a [`Meter`], and fails the write
+/// once a stop has been requested — which is how a long pack is interrupted.
+struct Counting<'a, W> {
+    inner: W,
+    meter: Option<&'a Meter>,
+    control: Option<&'a Control>,
+}
+
+impl<W: Write> Write for Counting<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.control.is_some_and(|c| c.is_stopping()) {
+            return Err(std::io::Error::other("stopped"));
+        }
+        let n = self.inner.write(buf)?;
+        if let Some(m) = self.meter {
+            m.done.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Most entries a size estimate walks before settling for what it has seen.
+const ESTIMATE_MAX_ENTRIES: usize = 1_000_000;
+
+/// The files' total size and the number of entries under `src`, without
+/// following links — the same view the packers take.
+fn tree_size(src: &Path) -> (u64, u64, u64) {
+    let (mut bytes, mut padded, mut entries) = (0u64, 0u64, 0u64);
+    let mut stack = vec![src.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if entries as usize >= ESTIMATE_MAX_ENTRIES {
+            break;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        entries += 1;
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| e.path()));
+            }
+        } else if meta.is_file() {
+            bytes += meta.len();
+            padded += meta.len().div_ceil(512) * 512;
+        }
+    }
+    (bytes, padded, entries)
+}
+
+/// About how many bytes the uncompressed tar stream of `src` holds: a 512-byte
+/// header per entry, each file padded to 512, and the end-of-archive blocks.
+fn estimate_tar_bytes(src: &Path) -> u64 {
+    let (_, padded, entries) = tree_size(src);
+    entries * 512 + padded + 1024
+}
+
 /// Pack a file or a folder into a `.tar.gz` at `out`, under its own name, so
 /// it unpacks as that one entry. Returns the archive's size. `out` must not
 /// exist yet (see `create_private`).
 pub fn pack(src: &Path, out: &Path) -> Result<u64> {
+    pack_with(src, out, None, None)
+}
+
+/// [`pack`], reporting progress into `meter` and giving up when `control`
+/// is stopped.
+pub fn pack_with(
+    src: &Path,
+    out: &Path,
+    meter: Option<&Meter>,
+    control: Option<&Control>,
+) -> Result<u64> {
     let name = leaf_name(src)?;
     let meta = std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
+    if let Some(m) = meter {
+        m.total.store(estimate_tar_bytes(src), Ordering::Relaxed);
+    }
 
     let file = create_private(out).with_context(|| format!("cannot write {}", out.display()))?;
     // Level 1: several times faster than the default and only slightly
@@ -139,21 +385,159 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
     // the bottleneck — and it gains next to nothing on photos, video or
     // archives, which are already compressed.
     let gz = flate2::write::GzEncoder::new(BufWriter::new(file), flate2::Compression::fast());
-    let mut tar = tar::Builder::new(gz);
+    let mut tar = tar::Builder::new(Counting {
+        inner: gz,
+        meter,
+        control,
+    });
     // A symlink inside the folder is sent as a link, not as whatever it points
     // at: following it could pull in a whole other tree, or loop.
     tar.follow_symlinks(false);
 
-    if meta.is_dir() {
+    let packed = if meta.is_dir() {
         tar.append_dir_all(&name, src)
     } else {
         tar.append_path_with_name(src, &name)
+    };
+    // tar wraps the writer's error in its own, so a stop shows up here as an
+    // ordinary I/O error; the control says what it really was.
+    let stopped = || control.is_some_and(|c| c.is_stopping());
+    if packed.is_err() && stopped() {
+        return Err(cancelled());
     }
-    .with_context(|| format!("could not pack {}", src.display()))?;
+    packed.with_context(|| format!("could not pack {}", src.display()))?;
 
-    let gz = tar.into_inner().context("could not finish the archive")?;
+    let finished = tar.into_inner();
+    if finished.is_err() && stopped() {
+        return Err(cancelled());
+    }
+    let gz = finished.context("could not finish the archive")?.inner;
     let mut writer = gz.finish().context("could not finish compressing")?;
-    std::io::Write::flush(&mut writer)?;
+    writer.flush()?;
+    drop(writer);
+    Ok(std::fs::metadata(out)?.len())
+}
+
+/// A file's modification time as a zip timestamp (UTC; zip has no zone).
+fn zip_time(meta: &std::fs::Metadata) -> zip::DateTime {
+    let secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant's days-to-civil.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    let year = (yoe + era * 400 + i64::from(month <= 2)) as u16;
+    zip::DateTime::from_date_and_time(
+        year,
+        month,
+        day,
+        (rem / 3600) as u8,
+        ((rem % 3600) / 60) as u8,
+        (rem % 60) as u8,
+    )
+    .unwrap_or_default()
+}
+
+/// The permission bits to record for an entry.
+fn zip_mode(meta: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o777
+    }
+    #[cfg(not(unix))]
+    {
+        if meta.is_dir() {
+            0o755
+        } else {
+            0o644
+        }
+    }
+}
+
+/// Pack a file or folder into a `.zip` at `out`, under its own name. Returns
+/// the archive's size. Links are stored as links, as the tar packer does;
+/// sockets, pipes and devices are skipped.
+pub fn pack_zip(
+    src: &Path,
+    out: &Path,
+    meter: Option<&Meter>,
+    control: Option<&Control>,
+) -> Result<u64> {
+    use zip::write::SimpleFileOptions;
+    use zip::CompressionMethod;
+
+    let name = leaf_name(src)?;
+    if let Some(m) = meter {
+        m.total.store(tree_size(src).0, Ordering::Relaxed);
+    }
+    let file = create_private(out).with_context(|| format!("cannot write {}", out.display()))?;
+    let mut zip = zip::ZipWriter::new(BufWriter::new(file));
+    let base = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(1));
+
+    // Depth-first, parents before children, with `/` separators on every
+    // platform — zip readers expect them.
+    let mut stack: Vec<(PathBuf, String)> = vec![(src.to_path_buf(), name)];
+    let mut buf = vec![0u8; CHUNK];
+    while let Some((path, entry)) = stack.pop() {
+        if let Some(c) = control {
+            c.check()?;
+        }
+        let meta = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let opts = base
+            .last_modified_time(zip_time(&meta))
+            .unix_permissions(zip_mode(&meta));
+        let ft = meta.file_type();
+        if ft.is_symlink() {
+            let target = std::fs::read_link(&path)?;
+            zip.add_symlink(&entry, target.to_string_lossy().replace('\\', "/"), opts)?;
+        } else if ft.is_dir() {
+            zip.add_directory(format!("{entry}/"), opts)?;
+            let mut children: Vec<_> = std::fs::read_dir(&path)
+                .with_context(|| format!("cannot read {}", path.display()))?
+                .flatten()
+                .map(|e| {
+                    let child = format!("{entry}/{}", e.file_name().to_string_lossy());
+                    (e.path(), child)
+                })
+                .collect();
+            // Reversed, so popping visits them in name order.
+            children.sort_by(|a, b| b.1.cmp(&a.1));
+            stack.extend(children);
+        } else if ft.is_file() {
+            zip.start_file(&entry, opts.large_file(meta.len() >= u64::from(u32::MAX)))?;
+            let mut f =
+                File::open(&path).with_context(|| format!("cannot read {}", path.display()))?;
+            loop {
+                if let Some(c) = control {
+                    c.check()?;
+                }
+                let n = std::io::Read::read(&mut f, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                zip.write_all(&buf[..n])?;
+                if let Some(m) = meter {
+                    m.done.fetch_add(n as u64, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+    let mut writer = zip.finish().context("could not finish the archive")?;
+    writer.flush()?;
     drop(writer);
     Ok(std::fs::metadata(out)?.len())
 }
@@ -166,21 +550,31 @@ pub fn pack(src: &Path, out: &Path) -> Result<u64> {
 /// * it must hold exactly one top-level entry — the file or folder fetched —
 ///   and, when `expected` is given, under that name. Without this a hostile
 ///   or compromised server answering "fetch `logs`" could add `.zshrc` or
-///   `.ssh/authorized_keys` beside it, and with overwriting on, replace the
-///   user's own when the destination is their home folder;
+///   `.ssh/authorized_keys` beside it;
+/// * when the name could not be checked (a fetch of `~` or `.`, whose name
+///   only the server knows) the entry may not be a dot-file and may not
+///   replace anything: otherwise a server could answer "fetch `.`" with
+///   `.bashrc`, and replace the user's own in their home folder;
 /// * every entry must be a plain relative path. `tar` would quietly rebase
 ///   `/.profile` or `./.zshrc` into `dest`, which is how extra files could
 ///   slip past a count of top-level names, so such paths are refused here
 ///   instead (`entry_path`). `tar`'s own guard still refuses writing through
 ///   a symlink;
 /// * modes are not copied as sent: setuid, setgid and sticky bits are
-///   dropped, and so is write access for group and others. A server could
-///   otherwise leave a setuid program, or a folder anyone may write to, in
-///   the user's Downloads.
-pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec<String>> {
+///   dropped, and so is write access for group and others;
+/// * it is unpacked into a private staging folder inside `dest` first, and
+///   only moved into place once that has worked, so a damaged archive leaves
+///   nothing half-written. An existing folder of the same name is merged
+///   into, as before; `replace_existing: false` refuses instead.
+pub fn unpack(
+    archive: &Path,
+    dest: &Path,
+    expected: Option<&str>,
+    replace_existing: bool,
+) -> Result<Vec<String>> {
     let names = top_level_names(archive)?;
-    match names.as_slice() {
-        [only] if expected.is_none_or(|want| want == only) => {}
+    let name = match names.as_slice() {
+        [only] if expected.is_none_or(|want| want == only) => only.clone(),
         [only] => {
             return Err(anyhow!(
                 "the server sent {only:?} instead of {:?}; nothing was saved",
@@ -193,17 +587,91 @@ pub fn unpack(archive: &Path, dest: &Path, expected: Option<&str>) -> Result<Vec
                 names.len()
             ))
         }
+    };
+    if expected.is_none() && name.starts_with('.') {
+        bail!(
+            "the server sent the hidden item {name:?} for a path whose name it alone decides; \
+             nothing was saved. Fetch it by its full path instead"
+        );
     }
+    let target = dest.join(&name);
+    let exists = std::fs::symlink_metadata(&target).is_ok();
+    if exists && (expected.is_none() || !replace_existing) {
+        bail!(
+            "{} already exists; nothing was replaced. Choose another folder, or move it first",
+            target.display()
+        );
+    }
+
     std::fs::create_dir_all(dest).with_context(|| format!("cannot create {}", dest.display()))?;
+    let staging = Staging::new(dest)?;
 
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
     tar.set_preserve_permissions(false); // keep only the 0o777 bits...
     tar.set_mask(0o022); // ...and never write access for group or others
     tar.set_overwrite(true);
-    tar.unpack(dest)
+    tar.unpack(&staging.0)
         .with_context(|| format!("could not unpack into {}", dest.display()))?;
+
+    place(&staging.0.join(&name), &target)
+        .with_context(|| format!("could not move {name} into {}", dest.display()))?;
     Ok(names)
+}
+
+/// A private folder inside the destination, removed with everything left in
+/// it when dropped.
+struct Staging(PathBuf);
+
+impl Staging {
+    fn new(dest: &Path) -> Result<Self> {
+        let path = dest.join(format!(".easyssh-fetch-{}", uuid::Uuid::new_v4().simple()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&path)
+            .with_context(|| format!("cannot write into {}", dest.display()))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Move `src` to `dst`. A folder onto an existing folder is merged entry by
+/// entry, so files already there that the fetch did not bring stay put; a
+/// file or link in the way is replaced. Links at the destination are never
+/// followed — they are replaced like files, so a link planted there cannot
+/// redirect the write.
+fn place(src: &Path, dst: &Path) -> Result<()> {
+    let from = std::fs::symlink_metadata(src)?;
+    let to = match std::fs::symlink_metadata(dst) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return std::fs::rename(src, dst).map_err(Into::into)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if to.is_dir() {
+        if !from.is_dir() {
+            bail!("{} is a folder; it was left as it is", dst.display());
+        }
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            place(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    std::fs::remove_file(dst)?;
+    std::fs::rename(src, dst)?;
+    Ok(())
 }
 
 /// Where an entry will land, relative to the destination. A leading `./` is
@@ -251,9 +719,9 @@ fn top_level_names(archive: &Path) -> Result<Vec<String>> {
 struct TempArchive(PathBuf);
 
 impl TempArchive {
-    fn new(tag: &str) -> Self {
+    fn new(tag: &str, ext: &str) -> Self {
         let name = format!(
-            "easyssh-{tag}-{}-{}.tar.gz",
+            "easyssh-{tag}-{}-{}.{ext}",
             std::process::id(),
             uuid::Uuid::new_v4().simple()
         );
@@ -307,57 +775,176 @@ fn keep_tail(buf: &mut Vec<u8>, data: &[u8]) {
     }
 }
 
+/// Exit statuses the send script uses for its own refusals.
+const EXIT_SHORT: u32 = 3;
+const EXIT_IN_THE_WAY: u32 = 4;
+const EXIT_EXISTS: u32 = 5;
+const EXIT_SSH_DIR: u32 = 77;
+
 /// Turn a failed remote `tar` into a sentence worth reading.
 fn remote_failure(what: &str, done: &Finished) -> anyhow::Error {
     let detail = if done.stderr.is_empty() {
         match done.code {
-            Some(c) => format!("the server's tar exited with status {c}"),
+            Some(c) => format!("the server's script exited with status {c}"),
             None => "the connection closed before the server finished".into(),
         }
     } else {
-        done.stderr.clone()
+        // The script's own messages are single lines; anything before the
+        // last line is tar grumbling about timestamps.
+        done.stderr.lines().last().unwrap_or_default().to_string()
     };
-    if detail.contains("tar: not found") || detail.contains("command not found") {
+    if done.stderr.contains("tar: not found") || done.stderr.contains("command not found") {
         return anyhow!("{what}: the server has no `tar` command to unpack with");
     }
     anyhow!("{what}: {detail}")
 }
 
+/// What the send script does with the upload once it has all arrived.
+#[derive(Debug, Clone)]
+enum Finish {
+    /// Unpack it where it is: the item arrives as itself.
+    Unpack,
+    /// Keep it packed, under this file name.
+    Keep { file: String, replace: bool },
+}
+
+/// The script a send runs on the server.
+///
+/// The upload streams into a hidden, uniquely named file in the destination
+/// (same filesystem, so the final rename is atomic) that an `EXIT` trap
+/// removes however the script ends. Only once its size matches what was sent
+/// is it unpacked or renamed into place. Unpacking merges into a folder of the
+/// same name — nothing already there is deleted.
+///
+/// Traps cannot catch a signal the shell started out ignoring; that is
+/// harmless here, since the size check — not a signal — is what tells a
+/// stopped upload from a finished one.
+fn send_script(dir: &str, temp: &str, size: u64, finish: &Finish, refuse_ssh_dir: bool) -> String {
+    let refuse = |what: &str| {
+        format!(
+            "case {what} in */.ssh/*) echo \"easySSH does not let agents write into a .ssh folder\" >&2; exit {EXIT_SSH_DIR};; esac; "
+        )
+    };
+    let mut s = String::from("set -e; ");
+    s.push_str(&format!("d={}; ", remote_path(dir)));
+    if refuse_ssh_dir {
+        // Before mkdir, so a refused upload does not create the folder, and
+        // again after cd, once `~` and links have resolved.
+        s.push_str(&refuse("\"/$d/\""));
+    }
+    s.push_str("mkdir -p -- \"$d\"; cd -- \"$d\"; ");
+    if refuse_ssh_dir {
+        s.push_str(&refuse("\"$(pwd -P)/\""));
+    }
+    s.push_str(&format!("t={}; ", sh_quote(temp)));
+    s.push_str("trap 'rm -f -- \"$t\"' EXIT; trap 'exit 130' HUP INT TERM PIPE; ");
+    match finish {
+        // The in-flight copy of a folder about to be unpacked is private.
+        Finish::Unpack => s.push_str("(umask 077; : > \"$t\"); "),
+        Finish::Keep { file, replace } => {
+            s.push_str(&format!("f={}; ", sh_quote(file)));
+            s.push_str(&format!(
+                "[ ! -d \"$f\" ] || {{ echo \"a folder named $f is in the way\" >&2; exit {EXIT_IN_THE_WAY}; }}; "
+            ));
+            if !replace {
+                s.push_str(&format!(
+                    "[ ! -e \"$f\" ] || {{ echo \"$f already exists there\" >&2; exit {EXIT_EXISTS}; }}; "
+                ));
+            }
+        }
+    }
+    s.push_str("cat > \"$t\"; ");
+    s.push_str("n=$(wc -c < \"$t\" | tr -d ' '); ");
+    s.push_str(&format!(
+        "[ \"$n\" = \"{size}\" ] || {{ echo \"the upload stopped after $n of {size} bytes; nothing was changed\" >&2; exit {EXIT_SHORT}; }}; "
+    ));
+    match finish {
+        Finish::Unpack => s.push_str("tar xzf \"$t\"; "),
+        Finish::Keep { .. } => s.push_str("mv -f -- \"$t\" \"$f\"; "),
+    }
+    s.push_str("pwd >&2");
+    s
+}
+
 /// Send a local file or folder into `remote_dir` on the server, creating the
-/// directory if it does not exist. Anything already there under the same name
-/// is overwritten.
+/// directory if it does not exist. A folder is merged into one of the same
+/// name; files of the same name are overwritten.
 pub async fn send(
     handle: &Handle<Client>,
     local: &Path,
     remote_dir: &str,
+    opts: &SendOptions,
     progress: impl Fn(Progress),
+    control: &Arc<Control>,
 ) -> Result<Outcome> {
     if !local.exists() {
         bail!("{} does not exist", local.display());
     }
     let name = leaf_name(local)?;
 
+    // Pack on a blocking thread, reporting what the meter says while it runs.
     progress(Progress {
         phase: "packing",
         done: 0,
         total: None,
+        estimated: true,
     });
-    let archive = TempArchive::new("send");
-    let (src, out) = (local.to_path_buf(), archive.0.clone());
-    let size = tokio::task::spawn_blocking(move || pack(&src, &out))
-        .await
-        .map_err(|e| anyhow!("packing was interrupted: {e}"))??;
+    let ext = opts
+        .compress
+        .map(ArchiveFormat::extension)
+        .unwrap_or("tar.gz");
+    let archive = TempArchive::new("send", ext);
+    let meter = Arc::new(Meter::default());
+    let packer = {
+        let (src, out, meter, control) = (
+            local.to_path_buf(),
+            archive.0.clone(),
+            meter.clone(),
+            control.clone(),
+        );
+        let zip = opts.compress == Some(ArchiveFormat::Zip);
+        tokio::task::spawn_blocking(move || {
+            if zip {
+                pack_zip(&src, &out, Some(&meter), Some(&control))
+            } else {
+                pack_with(&src, &out, Some(&meter), Some(&control))
+            }
+        })
+    };
+    tokio::pin!(packer);
+    let mut tick = tokio::time::interval(Duration::from_millis(150));
+    let size = loop {
+        tokio::select! {
+            r = &mut packer => break r.map_err(|e| anyhow!("packing was interrupted: {e}"))??,
+            _ = tick.tick() => {
+                let total = meter.total.load(Ordering::Relaxed);
+                let done = meter.done.load(Ordering::Relaxed);
+                progress(Progress {
+                    phase: "packing",
+                    done: if total > 0 { done.min(total) } else { done },
+                    total: (total > 0).then_some(total),
+                    estimated: true,
+                });
+            }
+        }
+    };
+    control.check()?;
 
-    let dir = remote_path(remote_dir);
-    // `set -e` so a directory that cannot be created stops the script before
-    // tar starts reading a stream it has nowhere to put. The final `pwd`
-    // reports where `~` and relative paths actually led.
-    let script = format!("set -e; d={dir}; mkdir -p -- \"$d\"; cd -- \"$d\"; tar xzf -; pwd >&2");
+    let file_name = opts.compress.map(|f| format!("{name}.{}", f.extension()));
+    let finish_how = match &file_name {
+        Some(file) => Finish::Keep {
+            file: file.clone(),
+            replace: opts.replace_archive,
+        },
+        None => Finish::Unpack,
+    };
+    let temp = format!(".easyssh-upload-{}", uuid::Uuid::new_v4().simple());
+    let script = send_script(remote_dir, &temp, size, &finish_how, opts.refuse_ssh_dir);
 
-    let channel = handle
-        .channel_open_session()
-        .await
-        .context("could not open a channel for the transfer")?;
+    let channel = tokio::select! {
+        c = handle.channel_open_session() => c.context("could not open a channel for the transfer")?,
+        _ = control.stopped() => return Err(cancelled()),
+    };
     channel.exec(true, script).await?;
 
     // Read the channel *while* writing to it. russh queues everything the
@@ -371,38 +958,90 @@ pub async fn send(
         let mut file = file;
         let mut buf = vec![0u8; CHUNK];
         let mut sent = 0u64;
-        let mut stream_err = None;
         loop {
-            let n = match file.read(&mut buf).await {
-                Ok(n) => n,
-                Err(e) => {
-                    stream_err = Some(anyhow::Error::from(e));
-                    break;
-                }
+            let n = tokio::select! {
+                biased;
+                _ = control.stopped() => return (sent, Some(cancelled())),
+                r = file.read(&mut buf) => match r {
+                    Ok(n) => n,
+                    Err(e) => return (sent, Some(e.into())),
+                },
             };
             if n == 0 {
                 break;
             }
-            if let Err(e) = writer.data(&buf[..n]).await {
+            // The last chunk is the point of no return: once it is on its
+            // way the server has everything, and will unpack it. Claim that
+            // before sending it, so a stop either lands first or is refused.
+            if sent + n as u64 >= size && !control.commit() {
+                return (sent, Some(cancelled()));
+            }
+            let sending = writer.data(&buf[..n]);
+            let r = if control.is_committed() {
+                sending.await
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = control.stopped() => return (sent, Some(cancelled())),
+                    r = sending => r,
+                }
+            };
+            if let Err(e) = r {
                 // The server stopped reading — usually because the script
                 // failed. Its own message says why, so collect that rather
                 // than report a bare "channel closed".
-                stream_err = Some(e.into());
-                break;
+                return (sent, Some(e.into()));
             }
             sent += n as u64;
             progress(Progress {
-                phase: "sending",
+                phase: if control.is_committed() {
+                    "finishing"
+                } else {
+                    "sending"
+                },
                 done: sent,
                 total: Some(size),
+                estimated: false,
             });
         }
+        // An empty archive never reaches the last-chunk check above.
+        if !control.is_committed() && !control.commit() {
+            return (sent, Some(cancelled()));
+        }
         let _ = writer.eof().await;
-        (sent, stream_err)
+        (sent, None)
     };
-    let ((sent, stream_err), done) = tokio::join!(write, finish(&mut reader));
+    let drain = async {
+        tokio::select! {
+            done = finish(&mut reader) => done,
+            // After a stop, give the server a moment to close its end, but
+            // never wait on it for ever.
+            _ = async { control.stopped().await; tokio::time::sleep(STOP_GRACE).await } => Finished {
+                code: None,
+                stderr: String::new(),
+            },
+        }
+    };
+    let ((sent, stream_err), done) = tokio::join!(
+        async {
+            let r = write.await;
+            if r.1.as_ref().is_some_and(is_cancelled) {
+                // Close without EOF, so the server's `cat` sees a stream that
+                // ended early; the size check then refuses it.
+                let _ = writer.signal(russh::Sig::TERM).await;
+                let _ = writer.close().await;
+            }
+            r
+        },
+        drain
+    );
 
-    if done.code != Some(0) || stream_err.is_some() {
+    if let Some(e) = stream_err {
+        if is_cancelled(&e) {
+            return Err(e);
+        }
+    }
+    if done.code != Some(0) {
         return Err(remote_failure(&format!("could not send {name}"), &done));
     }
     // With `pwd >&2` as the last command, the resolved directory is the last
@@ -416,18 +1055,62 @@ pub async fn send(
 
     Ok(Outcome {
         destination,
-        names: vec![name],
+        names: vec![file_name.clone().unwrap_or(name)],
         bytes: sent,
+        archive: file_name,
     })
 }
 
-/// Fetch a remote file or folder into `local_dir` on this machine. Anything
-/// already there under the same name is overwritten.
+/// Counts the uncompressed bytes of a gzip stream fed to it, for a fetch's
+/// progress. Only counting: the archive itself is written as received.
+#[derive(Default)]
+struct CountSink(u64);
+
+impl Write for CountSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len() as u64;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The script that estimates how big a fetch's tar stream will be: the
+/// apparent size of the files (GNU `du`, then BSD `du -A`, then block usage as
+/// a last resort) and the number of entries, each of which costs a header and
+/// padding in the stream. Prints `<size> <unit> <entries>`.
+fn size_script(target: &str) -> String {
+    format!(
+        "p={target}; [ -e \"$p\" ] || exit 2; \
+         if s=$(du -s --apparent-size -B1 -- \"$p\" 2>/dev/null); then u=1; \
+         elif s=$(du -sAk -- \"$p\" 2>/dev/null); then u=1024; \
+         elif s=$(du -sk -- \"$p\" 2>/dev/null); then u=1024; else exit 1; fi; \
+         n=$(find \"$p\" 2>/dev/null | wc -l | tr -d ' '); \
+         echo \"${{s%%[!0-9]*}} $u $n\""
+    )
+}
+
+/// Parse what `size_script` printed into an estimate of the tar stream's
+/// length: the files, about 768 bytes of header and padding per entry, and the
+/// end-of-archive blocks.
+fn parse_size(out: &str) -> Option<u64> {
+    let mut it = out.split_whitespace();
+    let size: u64 = it.next()?.parse().ok()?;
+    let unit: u64 = it.next()?.parse().ok()?;
+    let entries: u64 = it.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+    Some(size.saturating_mul(unit) + entries.saturating_mul(768) + 1024)
+}
+
+/// Fetch a remote file or folder into `local_dir` on this machine. A folder
+/// is merged into one of the same name there; see [`unpack`].
 pub async fn receive(
     handle: &Handle<Client>,
     remote: &str,
     local_dir: &Path,
+    opts: &FetchOptions,
     progress: impl Fn(Progress),
+    control: &Arc<Control>,
 ) -> Result<Outcome> {
     let target = remote_path(remote);
     // Pack from the parent directory so the archive holds just the one name,
@@ -439,35 +1122,88 @@ pub async fn receive(
          cd -- \"$(dirname -- \"$p\")\" && COPYFILE_DISABLE=1 tar czf - -- \"$(basename -- \"$p\")\""
     );
 
-    let mut channel = handle
-        .channel_open_session()
-        .await
-        .context("could not open a channel for the transfer")?;
-    channel.exec(true, script).await?;
-    // The script reads nothing; close its stdin so nothing waits on it.
-    let _ = channel.eof().await;
-
-    let archive = TempArchive::new("receive");
-    let mut out = tokio::fs::File::from_std(create_private(&archive.0)?);
-    let mut got = 0u64;
-    let mut stderr = Vec::new();
-    let mut code = None;
-
     progress(Progress {
         phase: "receiving",
         done: 0,
         total: None,
+        estimated: true,
     });
-    while let Some(msg) = channel.wait().await {
+
+    let mut channel = tokio::select! {
+        c = handle.channel_open_session() => c.context("could not open a channel for the transfer")?,
+        _ = control.stopped() => return Err(cancelled()),
+    };
+    channel.exec(true, script).await?;
+    // The script reads nothing; close its stdin so nothing waits on it.
+    let _ = channel.eof().await;
+
+    // Estimate the size on a second channel while the data flows. When it
+    // cannot be had (no `du`, or a tree too large to walk in time) the bar
+    // just stays indeterminate.
+    let estimate = Arc::new(AtomicU64::new(0));
+    let size_cmd = size_script(&target);
+    let sizer = {
+        let estimate = estimate.clone();
+        let fut = crate::ssh::exec(handle, &size_cmd);
+        async move {
+            if let Ok(out) = fut.await {
+                if out.code == 0 {
+                    if let Some(n) = parse_size(&out.stdout) {
+                        estimate.store(n, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    };
+    tokio::pin!(sizer);
+    let mut sizing = true;
+
+    let archive = TempArchive::new("receive", "tar.gz");
+    let mut out = tokio::fs::File::from_std(create_private(&archive.0)?);
+    let mut got = 0u64;
+    let mut stderr = Vec::new();
+    let mut code = None;
+    let mut counter = Some(flate2::write::GzDecoder::new(CountSink::default()));
+
+    let report = |got: u64, counter: &Option<flate2::write::GzDecoder<CountSink>>| {
+        let total = estimate.load(Ordering::Relaxed);
+        // Uncompressed bytes against the estimated stream size while the
+        // decoder keeps up; the compressed count if it ever gives up.
+        let done = counter.as_ref().map(|c| c.get_ref().0).unwrap_or(got);
+        progress(Progress {
+            phase: "receiving",
+            done: if total > 0 {
+                done.min(total / 100 * 99)
+            } else {
+                done
+            },
+            total: (total > 0 && counter.is_some()).then_some(total),
+            estimated: true,
+        });
+    };
+
+    loop {
+        let msg = tokio::select! {
+            biased;
+            _ = control.stopped() => {
+                let _ = channel.signal(russh::Sig::TERM).await;
+                let _ = channel.close().await;
+                return Err(cancelled());
+            }
+            _ = &mut sizer, if sizing => { sizing = false; report(got, &counter); continue; }
+            m = channel.wait() => m,
+        };
+        let Some(msg) = msg else { break };
         match msg {
             ChannelMsg::Data { ref data } => {
                 tokio::io::AsyncWriteExt::write_all(&mut out, data).await?;
                 got += data.len() as u64;
-                progress(Progress {
-                    phase: "receiving",
-                    done: got,
-                    total: None,
-                });
+                if let Some(c) = counter.as_mut() {
+                    if c.write_all(data).is_err() {
+                        counter = None;
+                    }
+                }
+                report(got, &counter);
             }
             ChannelMsg::ExtendedData { ref data, ext: 1 } => keep_tail(&mut stderr, data),
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
@@ -485,21 +1221,29 @@ pub async fn receive(
         return Err(remote_failure(&format!("could not fetch {remote}"), &done));
     }
 
+    // Everything is here; unpacking is local, quick and not interruptible.
+    if !control.commit() {
+        return Err(cancelled());
+    }
     progress(Progress {
         phase: "unpacking",
         done: got,
         total: Some(got),
+        estimated: false,
     });
     let (src, dest) = (archive.0.clone(), local_dir.to_path_buf());
     let expected = expected_name(remote);
-    let names = tokio::task::spawn_blocking(move || unpack(&src, &dest, expected.as_deref()))
-        .await
-        .map_err(|e| anyhow!("unpacking was interrupted: {e}"))??;
+    let replace = opts.replace_existing;
+    let names =
+        tokio::task::spawn_blocking(move || unpack(&src, &dest, expected.as_deref(), replace))
+            .await
+            .map_err(|e| anyhow!("unpacking was interrupted: {e}"))??;
 
     Ok(Outcome {
         destination: local_dir.display().to_string(),
         names,
         bytes: got,
+        archive: None,
     })
 }
 
@@ -632,9 +1376,14 @@ mod tests {
         std::fs::write(src.join("css/main.css"), "body{}").unwrap();
 
         let seen = std::sync::Mutex::new(Vec::new());
-        let out = send(&handle, &src, "~/deploy/new", |p| {
-            seen.lock().unwrap().push(p.phase)
-        })
+        let out = send(
+            &handle,
+            &src,
+            "~/deploy/new",
+            &SendOptions::default(),
+            |p| seen.lock().unwrap().push(p.phase),
+            &Control::new(),
+        )
         .await
         .expect("send");
 
@@ -651,7 +1400,7 @@ mod tests {
         );
         let seen = seen.lock().unwrap();
         assert!(
-            seen.contains(&"packing") && seen.contains(&"sending"),
+            seen.contains(&"packing") && (seen.contains(&"sending") || seen.contains(&"finishing")),
             "{seen:?}"
         );
     }
@@ -664,9 +1413,16 @@ mod tests {
         std::fs::write(home.join("logs/2026/app.log"), "started").unwrap();
 
         let dest = root.join("downloads");
-        let out = receive(&handle, "~/logs", &dest, |_| {})
-            .await
-            .expect("receive");
+        let out = receive(
+            &handle,
+            "~/logs",
+            &dest,
+            &FetchOptions::default(),
+            |_| {},
+            &Control::new(),
+        )
+        .await
+        .expect("receive");
 
         assert_eq!(out.names, vec!["logs".to_string()]);
         assert_eq!(
@@ -679,9 +1435,16 @@ mod tests {
     #[tokio::test]
     async fn fetching_something_that_is_not_there_says_so() {
         let (handle, root, _) = remote("missing").await;
-        let err = receive(&handle, "~/nope", &root.join("d"), |_| {})
-            .await
-            .expect_err("a missing path must fail");
+        let err = receive(
+            &handle,
+            "~/nope",
+            &root.join("d"),
+            &FetchOptions::default(),
+            |_| {},
+            &Control::new(),
+        )
+        .await
+        .expect_err("a missing path must fail");
         assert!(err.to_string().contains("no such file or folder"), "{err}");
     }
 
@@ -715,7 +1478,7 @@ mod tests {
         assert!(pack(&src, &archive).unwrap() > 0);
 
         let dest = root.join("unpacked");
-        let names = unpack(&archive, &dest, Some("project")).unwrap();
+        let names = unpack(&archive, &dest, Some("project"), true).unwrap();
         assert_eq!(names, vec!["project".to_string()]);
         assert_eq!(
             std::fs::read_to_string(dest.join("project/readme.txt")).unwrap(),
@@ -735,7 +1498,7 @@ mod tests {
         let archive = root.join("out.tar.gz");
         pack(&src, &archive).unwrap();
 
-        let names = unpack(&archive, &root.join("dest"), Some("notes.md")).unwrap();
+        let names = unpack(&archive, &root.join("dest"), Some("notes.md"), true).unwrap();
         assert_eq!(names, vec!["notes.md".to_string()]);
         assert_eq!(
             std::fs::read_to_string(root.join("dest/notes.md")).unwrap(),
@@ -768,7 +1531,7 @@ mod tests {
         }
 
         let dest = root.join("dest");
-        let _ = unpack(&archive, &dest, None);
+        let _ = unpack(&archive, &dest, None, true);
         assert!(
             !root.join("escaped.txt").exists(),
             "an entry was written outside the destination"
@@ -797,7 +1560,7 @@ mod tests {
         let archive = root.join("extra.tar.gz");
         archive_of(&archive, &["logs", ".zshrc"]);
         let dest = root.join("dest");
-        let err = unpack(&archive, &dest, Some("logs")).unwrap_err();
+        let err = unpack(&archive, &dest, Some("logs"), true).unwrap_err();
         assert!(err.to_string().contains("2 items"), "{err}");
         assert!(!dest.join(".zshrc").exists() && !dest.join("logs").exists());
     }
@@ -808,7 +1571,7 @@ mod tests {
         let archive = root.join("renamed.tar.gz");
         archive_of(&archive, &[".bashrc"]);
         let dest = root.join("dest");
-        assert!(unpack(&archive, &dest, Some("logs")).is_err());
+        assert!(unpack(&archive, &dest, Some("logs"), true).is_err());
         assert!(!dest.join(".bashrc").exists());
     }
 
@@ -845,7 +1608,7 @@ mod tests {
             let dest = root.join("dest");
             // `./.zshrc` is now counted as the second item it is; the others
             // are refused as paths outside the item. Either way: refused.
-            let err = unpack(&archive, &dest, Some("logs"))
+            let err = unpack(&archive, &dest, Some("logs"), true)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -867,7 +1630,10 @@ mod tests {
         let archive = root.join("a.tar.gz");
         raw_archive(&archive, &[("./logs", 0o644)]);
         let dest = root.join("dest");
-        assert_eq!(unpack(&archive, &dest, Some("logs")).unwrap(), ["logs"]);
+        assert_eq!(
+            unpack(&archive, &dest, Some("logs"), true).unwrap(),
+            ["logs"]
+        );
         assert!(dest.join("logs").is_file());
     }
 
@@ -881,7 +1647,7 @@ mod tests {
         let archive = root.join("a.tar.gz");
         raw_archive(&archive, &[("logs", 0o4777)]);
         let dest = root.join("dest");
-        unpack(&archive, &dest, Some("logs")).unwrap();
+        unpack(&archive, &dest, Some("logs"), true).unwrap();
         let mode = std::fs::metadata(dest.join("logs"))
             .unwrap()
             .permissions()
@@ -913,5 +1679,419 @@ mod tests {
         assert_eq!(expected_name("~/x").as_deref(), Some("x"));
         assert_eq!(expected_name("~"), None);
         assert_eq!(expected_name("."), None);
+    }
+
+    // ------------------------------------------------------------- 1.7.0
+
+    /// Run the send script under a real `sh` in `dir`, feeding it `input`.
+    #[cfg(unix)]
+    fn run_send_script(
+        home: &Path,
+        dest: &str,
+        size: u64,
+        finish: &Finish,
+        refuse: bool,
+        input: &[u8],
+    ) -> (i32, String) {
+        use std::io::Write as _;
+        let script = send_script(dest, ".easyssh-upload-test", size, finish, refuse);
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .env("HOME", home)
+            .current_dir(home)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    }
+
+    #[cfg(unix)]
+    fn leftovers(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|n| n.starts_with(".easyssh-"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A complete upload unpacks; one cut short changes nothing and leaves no
+    /// temporary file behind.
+    #[cfg(unix)]
+    #[test]
+    fn the_send_script_only_unpacks_a_complete_upload() {
+        let root = scratch("script");
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let src = root.join("site");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "hello").unwrap();
+        let archive = root.join("a.tar.gz");
+        let size = pack(&src, &archive).unwrap();
+        let bytes = std::fs::read(&archive).unwrap();
+
+        let (code, err) = run_send_script(
+            &home,
+            "~/in",
+            size,
+            &Finish::Unpack,
+            false,
+            &bytes[..bytes.len() / 2],
+        );
+        assert_eq!(code, EXIT_SHORT as i32, "{err}");
+        assert!(err.contains("nothing was changed"), "{err}");
+        assert!(!home.join("in/site").exists());
+        assert!(leftovers(&home.join("in")).is_empty());
+
+        let (code, err) = run_send_script(&home, "~/in", size, &Finish::Unpack, false, &bytes);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            std::fs::read_to_string(home.join("in/site/a.txt")).unwrap(),
+            "hello"
+        );
+        assert!(leftovers(&home.join("in")).is_empty());
+    }
+
+    /// Sending a folder merges into one of the same name: files only on the
+    /// server stay.
+    #[cfg(unix)]
+    #[test]
+    fn a_send_merges_rather_than_replaces() {
+        let root = scratch("merge");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join("site")).unwrap();
+        std::fs::write(home.join("site/.env"), "secret").unwrap();
+        let src = root.join("site");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("index.html"), "new").unwrap();
+        let archive = root.join("a.tar.gz");
+        let size = pack(&src, &archive).unwrap();
+        let (code, err) = run_send_script(
+            &home,
+            "~",
+            size,
+            &Finish::Unpack,
+            false,
+            &std::fs::read(&archive).unwrap(),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            std::fs::read_to_string(home.join("site/.env")).unwrap(),
+            "secret"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("site/index.html")).unwrap(),
+            "new"
+        );
+    }
+
+    /// Compress mode renames the archive into place, refuses a folder in the
+    /// way, and refuses to replace an existing archive when told not to.
+    #[cfg(unix)]
+    #[test]
+    fn the_send_script_keeps_an_archive_packed() {
+        let root = scratch("keep");
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let body = b"PK-not-really";
+        let keep = |replace| Finish::Keep {
+            file: "site.zip".into(),
+            replace,
+        };
+
+        let (code, err) =
+            run_send_script(&home, "~/out", body.len() as u64, &keep(false), false, body);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(std::fs::read(home.join("out/site.zip")).unwrap(), body);
+
+        let (code, _) =
+            run_send_script(&home, "~/out", body.len() as u64, &keep(false), false, body);
+        assert_eq!(code, EXIT_EXISTS as i32);
+        let (code, err) =
+            run_send_script(&home, "~/out", body.len() as u64, &keep(true), false, body);
+        assert_eq!(code, 0, "{err}");
+
+        std::fs::create_dir_all(home.join("dir/site.zip")).unwrap();
+        let (code, _) =
+            run_send_script(&home, "~/dir", body.len() as u64, &keep(true), false, body);
+        assert_eq!(code, EXIT_IN_THE_WAY as i32);
+        assert!(leftovers(&home.join("out")).is_empty() && leftovers(&home.join("dir")).is_empty());
+    }
+
+    /// For agents: nothing may be written under a `.ssh` folder, through a
+    /// link or not, and a refused upload does not create the folder.
+    #[cfg(unix)]
+    #[test]
+    fn agent_sends_cannot_land_in_a_ssh_folder() {
+        let root = scratch("sshdir");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join("real/.ssh")).unwrap();
+        std::os::unix::fs::symlink(home.join("real/.ssh"), home.join("innocent")).unwrap();
+        for dest in ["~/.ssh", "~/x/.ssh/y", "~/innocent"] {
+            let (code, err) = run_send_script(&home, dest, 1, &Finish::Unpack, true, b"x");
+            assert_eq!(code, EXIT_SSH_DIR as i32, "{dest}: {err}");
+        }
+        assert!(
+            !home.join(".ssh").exists(),
+            "the refused upload created ~/.ssh"
+        );
+        // Quoting holds for odd names.
+        let (code, err) = run_send_script(
+            &home,
+            "~/it's $(echo no)",
+            5,
+            &Finish::Keep {
+                file: "-a b'c".into(),
+                replace: false,
+            },
+            true,
+            b"hello",
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(home.join("it's $(echo no)/-a b'c").is_file());
+    }
+
+    /// Found in review (third pass): a fetch whose name only the server knows
+    /// (`~`, `.`) skipped the name check, so a hostile server could answer
+    /// with `.bashrc` and replace the user's own.
+    #[test]
+    fn an_unchecked_name_cannot_be_hidden_or_replace_anything() {
+        let root = scratch("unchecked");
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let archive = root.join("dot.tar.gz");
+        archive_of(&archive, &[".bashrc"]);
+        let err = unpack(&archive, &dest, None, true).unwrap_err().to_string();
+        assert!(err.contains("hidden"), "{err}");
+        assert!(!dest.join(".bashrc").exists());
+
+        std::fs::write(dest.join("home"), "mine").unwrap();
+        let archive = root.join("home.tar.gz");
+        archive_of(&archive, &["home"]);
+        let err = unpack(&archive, &dest, None, true).unwrap_err().to_string();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(std::fs::read_to_string(dest.join("home")).unwrap(), "mine");
+
+        // A new, visible name is fine, and no staging folder is left over.
+        let archive = root.join("new.tar.gz");
+        archive_of(&archive, &["fresh"]);
+        assert_eq!(unpack(&archive, &dest, None, true).unwrap(), ["fresh"]);
+        assert!(std::fs::read_dir(&dest)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".easyssh-")));
+    }
+
+    /// `replace_existing: false` (agents) refuses an existing item; the
+    /// default merges into an existing folder, keeping what was there.
+    #[test]
+    fn fetch_merges_or_refuses_an_existing_item() {
+        let root = scratch("existing");
+        let src = root.join("logs");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("new.log"), "n").unwrap();
+        let archive = root.join("a.tar.gz");
+        pack(&src, &archive).unwrap();
+
+        let dest = root.join("dest");
+        std::fs::create_dir_all(dest.join("logs")).unwrap();
+        std::fs::write(dest.join("logs/old.log"), "o").unwrap();
+        assert!(unpack(&archive, &dest, Some("logs"), false).is_err());
+        unpack(&archive, &dest, Some("logs"), true).unwrap();
+        assert!(dest.join("logs/old.log").is_file() && dest.join("logs/new.log").is_file());
+    }
+
+    /// A link planted where the item will land is replaced, not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_destination_is_not_followed() {
+        let root = scratch("link");
+        let outside = root.join("outside.txt");
+        std::fs::write(&outside, "keep").unwrap();
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::os::unix::fs::symlink(&outside, dest.join("notes.md")).unwrap();
+        let src = root.join("notes.md");
+        std::fs::write(&src, "new").unwrap();
+        let archive = root.join("a.tar.gz");
+        pack(&src, &archive).unwrap();
+        unpack(&archive, &dest, Some("notes.md"), true).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("notes.md")).unwrap(),
+            "new"
+        );
+    }
+
+    #[test]
+    fn a_stop_and_the_commit_exclude_each_other() {
+        let c = Control::new();
+        assert!(c.request_stop());
+        assert!(!c.commit());
+        assert!(c.request_stop(), "asking twice is harmless");
+        let c = Control::new();
+        assert!(c.commit());
+        assert!(!c.request_stop());
+    }
+
+    /// Found in review of the plan: tar wraps the writer's error, so a stop
+    /// during packing came back as an ordinary failure.
+    #[test]
+    fn stopping_while_packing_reads_as_stopped() {
+        let root = scratch("stoppack");
+        let src = root.join("big");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("f"), vec![7u8; 4 << 20]).unwrap();
+        let c = Control::new();
+        c.request_stop();
+        let err = pack_with(&src, &root.join("a.tar.gz"), None, Some(&c)).unwrap_err();
+        assert!(is_cancelled(&err), "{err:#}");
+        let err = pack_zip(&src, &root.join("a.zip"), None, Some(&c)).unwrap_err();
+        assert!(is_cancelled(&err), "{err:#}");
+    }
+
+    #[test]
+    fn the_packing_meter_tracks_the_estimate() {
+        let root = scratch("meter");
+        let src = root.join("tree");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        for i in 0..50 {
+            std::fs::write(src.join(format!("sub/f{i}")), vec![1u8; 1000 + i]).unwrap();
+        }
+        let meter = Meter::default();
+        pack_with(&src, &root.join("a.tar.gz"), Some(&meter), None).unwrap();
+        let (done, total) = (
+            meter.done.load(Ordering::Relaxed) as f64,
+            meter.total.load(Ordering::Relaxed) as f64,
+        );
+        assert!(
+            (done - total).abs() / total < 0.1,
+            "done {done} vs estimate {total}"
+        );
+    }
+
+    #[test]
+    fn a_zip_holds_the_tree_under_its_own_name() {
+        let root = scratch("zip");
+        let src = root.join("site");
+        std::fs::create_dir_all(src.join("css")).unwrap();
+        std::fs::create_dir_all(src.join("empty")).unwrap();
+        std::fs::write(src.join("index.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(src.join("css/a.css"), "body{}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("index.html", src.join("link")).unwrap();
+        let out = root.join("site.zip");
+        let meter = Meter::default();
+        assert!(pack_zip(&src, &out, Some(&meter), None).unwrap() > 0);
+
+        let mut zip = zip::ZipArchive::new(File::open(&out).unwrap()).unwrap();
+        let names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
+        for want in ["site/", "site/index.html", "site/css/a.css", "site/empty/"] {
+            assert!(
+                names.iter().any(|n| n == want),
+                "{want} missing from {names:?}"
+            );
+        }
+        let mut body = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("site/index.html").unwrap(), &mut body)
+            .unwrap();
+        assert_eq!(body, "<h1>hi</h1>");
+        #[cfg(unix)]
+        assert!(zip.by_name("site/link").unwrap().is_symlink());
+        assert_eq!(meter.done.load(Ordering::Relaxed), 17);
+    }
+
+    #[test]
+    fn the_fetch_estimate_counts_per_entry_overhead() {
+        assert_eq!(parse_size("1000 1 10\n"), Some(1000 + 7680 + 1024));
+        assert_eq!(parse_size("4 1024 2"), Some(4096 + 1536 + 1024));
+        assert_eq!(parse_size("garbage"), None);
+    }
+
+    /// The size probe runs under a real shell and finds the apparent size.
+    #[cfg(unix)]
+    #[test]
+    fn the_size_probe_works_with_this_systems_du() {
+        let root = scratch("du");
+        let dir = root.join("data");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), vec![0u8; 10_000]).unwrap();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(size_script(&sh_quote(&dir.to_string_lossy())))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let est = parse_size(&text).unwrap_or_else(|| panic!("no estimate from {text:?}"));
+        assert!(est >= 10_000, "{text}");
+    }
+
+    /// A transfer stopped before it starts says so, and touches nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_transfer_stopped_up_front_is_cancelled() {
+        let (handle, root, home) = remote("stopfirst").await;
+        std::fs::write(home.join("f.txt"), "x").unwrap();
+        let c = Control::new();
+        c.request_stop();
+        let err = receive(
+            &handle,
+            "~/f.txt",
+            &root.join("d"),
+            &FetchOptions::default(),
+            |_| {},
+            &c,
+        )
+        .await
+        .unwrap_err();
+        assert!(is_cancelled(&err), "{err:#}");
+        assert!(!root.join("d/f.txt").exists());
+
+        let src = root.join("up.txt");
+        std::fs::write(&src, "y").unwrap();
+        let c = Control::new();
+        c.request_stop();
+        let err = send(&handle, &src, "~/in", &SendOptions::default(), |_| {}, &c)
+            .await
+            .unwrap_err();
+        assert!(is_cancelled(&err), "{err:#}");
+        assert!(!home.join("in/up.txt").exists());
+    }
+
+    /// Compressed sends arrive as one archive, byte for byte.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_compressed_send_arrives_packed() {
+        let (handle, root, home) = remote("compress").await;
+        let src = root.join("site");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("index.html"), "<h1>hi</h1>").unwrap();
+        for (fmt, file) in [
+            (ArchiveFormat::Zip, "site.zip"),
+            (ArchiveFormat::TarGz, "site.tar.gz"),
+        ] {
+            let opts = SendOptions {
+                compress: Some(fmt),
+                ..Default::default()
+            };
+            let out = send(&handle, &src, "~/up", &opts, |_| {}, &Control::new())
+                .await
+                .expect("send");
+            assert_eq!(out.archive.as_deref(), Some(file));
+            assert!(home.join("up").join(file).is_file(), "{file}");
+            assert!(!home.join("up/site").exists(), "it was unpacked");
+        }
+        let mut zip = zip::ZipArchive::new(File::open(home.join("up/site.zip")).unwrap()).unwrap();
+        assert!(zip.by_name("site/index.html").is_ok());
     }
 }

@@ -46,13 +46,19 @@ data-encoding = "2"
 # Parsing URLs before opening them (commands/desktop.rs); already in the
 # tree through Tauri.
 url = "2"
-thiserror = "2"
 dirs = "6"
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"
 # Folders travel as one gzip-compressed tar stream, in both directions.
 tar = "0.4"
 flate2 = "1"
+# "Send compressed" can leave a .zip on the server. Deflate only, through the
+# flate2 already above; the defaults would add bzip2, zstd, lzma and AES.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+# CancellationToken, for stopping a transfer. Already in the tree via tauri.
+tokio-util = "0.7"
+# Header parsing for the local Agents API. Already in the tree via tauri.
+httparse = "1"
 
 [dev-dependencies]
 # A paused clock, so tests of 30-second deadlines finish at once.

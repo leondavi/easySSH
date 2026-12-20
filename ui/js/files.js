@@ -4,17 +4,27 @@
 /* ── files: send, fetch, share by link ──────────────────────────────────── */
 
 /** What the Files card has chosen for one connection. Kept per connection,
- *  so switching servers does not carry a destination over to the wrong one. */
+ *  so switching servers does not carry a destination over to the wrong one.
+ *  Transfers themselves live in the backend (`state.transfers`), which is
+ *  what lets one an agent started show here too. */
 function filesOf(id) {
   if (!state.files.has(id)) {
     state.files.set(id, {
       sendPath: null, sendKind: null, sendRemote: "~",
+      sendCompress: false, sendFormat: loadPref("sendFormat", "zip"),
       recvRemote: "", recvLocal: null,
-      busy: null, progress: { send: null, receive: null },
+      // Whether the outcome of the last transfer each way has been looked
+      // at; its lamp stays lit until it has.
+      seen: { send: true, receive: true },
     });
   }
   return state.files.get(id);
 }
+
+const xferKey = (id, dir) => `${id}:${dir}`;
+/** The running transfer each way, or else the last one that finished. */
+const transferOf = (id, dir) => state.transfers.get(xferKey(id, dir));
+const isRunning = (t) => t?.state === "running";
 
 const ICON_DIR = '<svg viewBox="0 0 16 16"><path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3.1l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5.6v6.9A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5V4Z"/></svg>';
 const ICON_FILE = '<svg viewBox="0 0 16 16"><path d="M4.5 1.5h4.6L13 5.4v8.1a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-10.5A1.5 1.5 0 0 1 4.5 1.5Z"/></svg>';
@@ -52,8 +62,6 @@ function renderFiles(p, st) {
 
   $("files-toggle").setAttribute("aria-expanded", String(state.filesOpen));
   $("files-badge").hidden = !pub?.serving;
-  $("files-summary").textContent = state.filesOpen ? ""
-    : pub?.serving ? `Sharing ${pub.name}` : "Send, fetch, or share by link";
 
   $("files-offline").hidden = live;
   $("files-tabs").hidden = !live;
@@ -63,19 +71,27 @@ function renderFiles(p, st) {
   for (const pane of document.querySelectorAll(".files-pane")) {
     pane.hidden = !live || pane.dataset.pane !== state.filesTab;
   }
+  renderFilesLive(p);
   if (!live) return;
 
   // Send.
   setChip($("send-local"), f.sendPath, f.sendKind, "Choose a file or folder on this computer");
   syncInput($("send-remote"), f.sendRemote);
-  $("send-go").disabled = !f.sendPath || !!f.busy;
-  showProgress("send-progress", f.progress.send);
+  $("send-compress").checked = f.sendCompress;
+  $("send-format").hidden = !f.sendCompress;
+  for (const b of $("send-format").children) {
+    const on = b.dataset.format === f.sendFormat;
+    b.setAttribute("aria-selected", String(on));
+    b.setAttribute("aria-checked", String(on));
+  }
+  const leaf = f.sendPath ? f.sendPath.split(/[\\/]/).filter(Boolean).pop() : "the item";
+  $("send-hint").textContent = f.sendCompress
+    ? `Arrives as ${leaf}.${f.sendFormat} in that folder, left packed. A file with that name there is replaced.`
+    : "Folders are compressed for the trip and unpacked on arrival. Files with the same names there are overwritten; nothing else is removed.";
 
   // Fetch.
   syncInput($("recv-remote"), f.recvRemote);
   setChip($("recv-local"), f.recvLocal || state.receiveDir, "folder", "Choose a folder");
-  $("recv-go").disabled = !f.recvRemote.trim() || !!f.busy;
-  showProgress("recv-progress", f.progress.receive);
 
   // Share by link.
   setChip($("share-local"), pub?.path, pub?.is_dir ? "folder" : "file",
@@ -92,21 +108,134 @@ function renderFiles(p, st) {
   tickShare();
 }
 
-function showProgress(id, prog) {
-  const box = $(id);
-  if (!prog) { box.hidden = true; return; }
+/** The parts of the Files card that move while a transfer runs: lamps,
+ *  progress, the summary and the Send/Fetch buttons. Cheap enough to run on
+ *  every progress event, and it leaves the inputs alone. */
+function renderFilesLive(p) {
+  const f = filesOf(p.id);
+  const pub = state.publish.get(p.id);
+  const send = transferOf(p.id, "send");
+  const recv = transferOf(p.id, "receive");
+
+  const lamps = [transferLamp(send, f.seen.send, "send"), transferLamp(recv, f.seen.receive, "receive")];
+  setLamp($("send-led"), lamps[0]);
+  setLamp($("recv-led"), lamps[1]);
+  setLamp($("share-led"), shareLamp(pub));
+  // The collapsed card still says a transfer is running, or failed unseen.
+  const head = lamps.find((l) => l?.cls.startsWith("amber"))
+    || lamps.find((l) => l?.cls === "red blink") || null;
+  setLamp($("files-led"), state.filesOpen ? null : head);
+
+  const moving = [send, recv].find(isRunning);
+  $("files-summary").textContent = state.filesOpen ? ""
+    : moving ? `${moving.direction === "send" ? "Sending" : "Fetching"} ${moving.name}${pct(moving) != null ? ` · ${pct(moving)}%` : ""}`
+    : pub?.serving ? `Sharing ${pub.name}` : "Send, fetch, or share by link";
+
+  $("send-go").disabled = !f.sendPath || isRunning(send);
+  $("recv-go").disabled = !f.recvRemote.trim() || isRunning(recv);
+  showProgress("send", send);
+  showProgress("recv", recv);
+}
+
+/** Light a lamp, or hide it when there is nothing to say. */
+function setLamp(el, lamp) {
+  el.hidden = !lamp;
+  el.className = `led tab-led${lamp ? ` ${lamp.cls}` : ""}`;
+  const label = lamp ? [lamp.label, lamp.note].filter(Boolean).join(" — ") : "";
+  el.title = label;
+  if (label) el.setAttribute("aria-label", label); else el.removeAttribute("aria-label");
+}
+
+/** A transfer's lamp: amber and blinking while it runs, as the session lamp
+ *  does while work is under way; green or grey when it ended, until the tab
+ *  has been looked at; red if it failed, blinking until seen. */
+function transferLamp(t, seen, dir) {
+  if (!t) return null;
+  const who = t.agent ? ` (${t.agent})` : "";
+  switch (t.state) {
+    case "running":
+      return { cls: "amber blink", label: t.stopping ? "Stopping…"
+        : `${dir === "send" ? "Sending" : "Fetching"} ${t.name}${who}` };
+    case "finished":
+      return seen ? null : { cls: "green", label: `${dir === "send" ? "Sent" : "Fetched"} ${t.name}${who}` };
+    case "failed":
+      return { cls: seen ? "red" : "red blink", label: `${dir === "send" ? "Sending" : "Fetching"} ${t.name} failed`,
+               note: t.error || "" };
+    case "cancelled":
+      return seen ? null : { cls: "unknown", label: `Stopped ${dir === "send" ? "sending" : "fetching"} ${t.name}` };
+  }
+  return null;
+}
+
+/** The share tab's lamp: green while the link answers, grey while it is
+ *  switched off, absent when nothing is shared. */
+function shareLamp(pub) {
+  if (!pub) return null;
+  return pub.serving
+    ? { cls: "green", label: `Link live — sharing ${pub.name}` }
+    : { cls: "unknown", label: `Link off — ${pub.name} is chosen but not served` };
+}
+
+/** Note that the user has looked at a tab, so a finished transfer's lamp can
+ *  go out. A failure stays lit (steady) until the next transfer. */
+function markSeen(id, tab) {
+  const dir = tab === "send" ? "send" : tab === "receive" ? "receive" : null;
+  if (!dir) return;
+  const t = transferOf(id, dir);
+  if (t && !isRunning(t)) filesOf(id).seen[dir] = true;
+}
+
+/** Percent done, when there is an honest total. */
+function pct(t) {
+  if (!(t.total > 0) || !["packing", "sending", "receiving"].includes(t.phase)) return null;
+  return Math.min(99, Math.floor((t.done / t.total) * 100));
+}
+
+/** "About 2 min left", rounded so it does not flicker. */
+function fmtEta(s) {
+  if (s == null) return "";
+  if (s < 10) return "a few seconds left";
+  if (s < 60) return `${Math.ceil(s / 5) * 5} s left`;
+  if (s < 3600) return `about ${Math.round(s / 60)} min left`;
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return `about ${h} h${m ? ` ${m} min` : ""} left`;
+}
+
+function showProgress(prefix, t) {
+  const box = $(`${prefix}-progress`);
+  if (!isRunning(t)) { box.hidden = true; return; }
   box.hidden = false;
-  const known = prog.total != null && prog.total > 0 && prog.phase === "sending";
-  box.classList.toggle("indeterminate", !known);
-  box.querySelector(".progress-fill").style.width =
-    known ? `${Math.min(100, (prog.done / prog.total) * 100).toFixed(1)}%` : "";
+  const send = t.direction === "send";
+  const verb = send ? "sending" : "fetching";
+  const where = send ? `${t.name} → ${t.to}` : `${t.from} → ${t.to}`;
+  $(`${prefix}-what`).textContent = t.agent
+    ? `${t.agent} is ${verb} ${where}`
+    : `${send ? "Sending" : "Fetching"} ${where}`;
+  $(`${prefix}-what`).title = $(`${prefix}-what`).textContent;
+
+  const p = pct(t);
+  box.querySelector(".progress").classList.toggle("indeterminate", p == null);
+  box.querySelector(".progress-fill").style.width = p == null ? "" : `${((t.done / t.total) * 100).toFixed(1)}%`;
+
+  const eta = t.eta_secs != null ? ` · ${fmtEta(t.eta_secs)}` : "";
+  const rate = t.rate ? ` · ${fmtBytes(t.rate)}/s` : "";
+  const est = t.estimated ? "~" : "";
   const label =
-      prog.phase === "packing"   ? "Compressing…"
-    : prog.phase === "sending"   ? `${fmtBytes(prog.done)} of ${fmtBytes(prog.total)}`
-    : prog.phase === "receiving" ? (prog.done ? `Received ${fmtBytes(prog.done)}` : "Packing on the server…")
-    : prog.phase === "unpacking" ? "Unpacking…"
-    : prog.phase;
+      t.stopping              ? "Stopping…"
+    : t.phase === "starting"  ? "Starting…"
+    : t.phase === "packing"   ? `Compressing…${p != null ? ` ${p}%` : ""}${eta}`
+    : t.phase === "sending"   ? `${fmtBytes(t.done)} of ${fmtBytes(t.total)}${rate}${eta}`
+    : t.phase === "finishing" ? (t.compress ? "Saving on the server…" : "Unpacking on the server…")
+    : t.phase === "receiving" ? (t.total ? `${est}${fmtBytes(t.done)} of ${est}${fmtBytes(t.total)}${eta}`
+                                 : t.done ? `Received ${fmtBytes(t.done)}${rate}` : "Packing on the server…")
+    : t.phase === "unpacking" ? "Unpacking…"
+    : t.phase;
   box.querySelector(".progress-label").textContent = label;
+
+  const stop = $(`${prefix}-stop`);
+  stop.disabled = !t.cancellable || t.stopping;
+  stop.title = t.cancellable ? `Stop ${verb} — nothing is left half-done`
+    : "Finishing — it can't be stopped now";
 }
 
 /** Keep the link's countdown current. Runs every second, touching only the
@@ -129,29 +258,52 @@ async function pickLocal(kind, title, startIn) {
 
 async function runTransfer(p, direction) {
   const f = filesOf(p.id);
-  if (f.busy) return;
-  f.busy = direction;
-  f.progress[direction] = { phase: direction === "send" ? "packing" : "receiving", done: 0, total: null };
-  renderDetail();
+  if (isRunning(transferOf(p.id, direction))) return;
   try {
-    const out = direction === "send"
-      ? await invoke("send_path", {
+    const view = direction === "send"
+      ? await invoke("start_send", {
           profileId: p.id, localPath: f.sendPath, remoteDir: f.sendRemote.trim() || "~",
+          compress: f.sendCompress ? f.sendFormat : null,
         })
-      : await invoke("receive_path", {
-          profileId: p.id, remotePath: f.recvRemote.trim(), localDir: f.recvLocal || state.receiveDir,
+      : await invoke("start_fetch", {
+          profileId: p.id, remotePath: f.recvRemote.trim(), localDir: f.recvLocal || state.receiveDir || "",
         });
-    const what = out.names.join(", ");
-    toast(direction === "send"
-      ? `Sent ${what} to ${out.destination} on ${p.name}`
-      : `Fetched ${what} into ${out.destination}`, "success", 7000);
+    noteTransfer(view);
   } catch (e) {
     fail(e);
-  } finally {
-    f.busy = null;
-    f.progress[direction] = null;
-    renderDetail();
   }
+}
+
+/** Store a transfer's latest state and redraw what shows it. */
+function noteTransfer(view) {
+  state.transfers.set(xferKey(view.profile_id, view.direction), view);
+  const p = selected();
+  if (p && p.id === view.profile_id) renderFilesLive(p);
+}
+
+async function stopTransfer(p, direction) {
+  const t = transferOf(p.id, direction);
+  if (!isRunning(t)) return;
+  try { noteTransfer(await invoke("stop_transfer", { transferId: t.id })); }
+  catch (e) { fail(e); }
+}
+
+/** Catch up on transfers after the window (re)loads: the running ones, and
+ *  the last outcome each way, which counts as already seen. */
+async function reloadTransfers() {
+  try {
+    const list = await invoke("list_transfers");
+    const fresh = new Map();
+    for (const t of list) {
+      const k = xferKey(t.profile_id, t.direction);
+      if (!fresh.has(k)) fresh.set(k, t);
+    }
+    for (const [k, t] of fresh) {
+      const known = state.transfers.get(k);
+      if (!known || known.id !== t.id || isRunning(known)) state.transfers.set(k, t);
+    }
+    renderDetail();
+  } catch { /* nothing to catch up on */ }
 }
 
 /** Browse the server's folders. `mode` is `folder` to choose a destination,
@@ -261,12 +413,14 @@ function setPublish(id, status) {
 $("files-toggle").addEventListener("click", () => {
   state.filesOpen = !state.filesOpen;
   savePref("filesOpen", state.filesOpen);
+  if (state.filesOpen && state.selectedId) markSeen(state.selectedId, state.filesTab);
   renderDetail();
 });
 for (const b of $("files-tabs").children) {
   b.addEventListener("click", () => {
     state.filesTab = b.dataset.tab;
     savePref("filesTab", state.filesTab);
+    if (state.selectedId) markSeen(state.selectedId, state.filesTab);
     renderDetail();
   });
 }
@@ -289,11 +443,23 @@ $("send-browse").addEventListener("click", withSelected((p, f) => remoteBrowser(
   onChoose: (path) => { f.sendRemote = path; renderDetail(); },
 })));
 $("send-go").addEventListener("click", withSelected((p) => runTransfer(p, "send")));
+$("send-stop").addEventListener("click", withSelected((p) => stopTransfer(p, "send")));
+$("send-compress").addEventListener("change", withSelected((p, f) => {
+  f.sendCompress = $("send-compress").checked;
+  renderDetail();
+}));
+for (const b of $("send-format").children) {
+  b.addEventListener("click", withSelected((p, f) => {
+    f.sendFormat = b.dataset.format;
+    savePref("sendFormat", f.sendFormat);
+    renderDetail();
+  }));
+}
 
 $("recv-remote").addEventListener("input", (e) => {
   const p = selected(); if (!p) return;
   filesOf(p.id).recvRemote = e.target.value;
-  $("recv-go").disabled = !e.target.value.trim() || !!filesOf(p.id).busy;
+  $("recv-go").disabled = !e.target.value.trim() || isRunning(transferOf(p.id, "receive"));
 });
 $("recv-browse").addEventListener("click", withSelected((p, f) => remoteBrowser(p, {
   mode: "any", start: f.recvRemote ? parentOf(f.recvRemote) : "~", title: "Fetch what?",
@@ -304,6 +470,7 @@ $("recv-pick").addEventListener("click", withSelected(async (p, f) => {
   if (path) { f.recvLocal = path; renderDetail(); }
 }));
 $("recv-go").addEventListener("click", withSelected((p) => runTransfer(p, "receive")));
+$("recv-stop").addEventListener("click", withSelected((p) => stopTransfer(p, "receive")));
 
 async function shareChoose(p, kind) {
   const path = await pickLocal(kind, kind === "folder" ? "Choose a folder to share" : "Choose a file to share")
@@ -351,13 +518,50 @@ for (const btn of document.querySelectorAll("[data-copy]")) {
 invoke("default_receive_dir").then((d) => { state.receiveDir = d; renderDetail(); }).catch(() => {});
 
 listen("transfer-progress", (e) => {
-  const { profile_id, direction, ...prog } = e.payload;
-  const f = filesOf(profile_id);
-  if (!f.busy) return;              // a late event after the transfer finished
-  f.progress[direction] = prog;
-  if (profile_id === state.selectedId) {
-    showProgress(direction === "send" ? "send-progress" : "recv-progress", prog);
+  const view = e.payload;
+  const known = transferOf(view.profile_id, view.direction);
+  // A late progress event must not bring a finished transfer back to life.
+  if (known && known.id === view.id && !isRunning(known)) return;
+  noteTransfer(view);
+});
+
+listen("transfer-finished", (e) => {
+  const t = e.payload;
+  const f = filesOf(t.profile_id);
+  const dir = t.direction;
+  const p = state.profiles.find((q) => q.id === t.profile_id);
+  const tab = dir === "send" ? "send" : "receive";
+  const visible = state.selectedId === t.profile_id && state.filesOpen && state.filesTab === tab
+    && !document.hidden;
+  f.seen[dir] = false;
+  // On show already: the outcome is seen, but the lamp lingers a moment so
+  // the change is noticed.
+  if (visible) setTimeout(() => {
+    if (transferOf(t.profile_id, dir)?.id === t.id) {
+      f.seen[dir] = true;
+      const sel = selected();
+      if (sel?.id === t.profile_id) renderFilesLive(sel);
+    }
+  }, 6000);
+  noteTransfer(t);
+
+  const who = t.agent ? `${t.agent}: ` : "";
+  const on = p ? ` on ${p.name}` : "";
+  if (t.state === "finished") {
+    const what = t.outcome?.names?.join(", ") || t.name;
+    toast(dir === "send"
+      ? `${who}Sent ${what} to ${t.outcome?.destination ?? t.to}${on}`
+      : `${who}Fetched ${what} into ${t.outcome?.destination ?? t.to}`, "success", 7000);
+  } else if (t.state === "cancelled") {
+    toast(dir === "send"
+      ? `${who}Stopped sending ${t.name} — nothing was changed on the server`
+      : `${who}Stopped fetching ${t.name} — nothing was saved`);
+  } else if (t.state === "failed") {
+    fail(`${who}${t.error || "the transfer failed"}`);
   }
 });
+
+reloadTransfers();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reloadTransfers(); });
 
 listen("publish-changed", (e) => loadPublish(e.payload.profile_id));

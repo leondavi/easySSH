@@ -60,6 +60,7 @@ const state = {
   terminal: "",         // the terminal app the button opens; "" lets easySSH pick
   terminals: [],        // the terminal apps installed here
   files: new Map(),     // profileId -> what the Files card has chosen so far
+  transfers: new Map(), // "profileId:send|receive" -> running or last transfer (backend view)
   publish: new Map(),   // profileId -> what it is sharing by link, if anything
   filesOpen: loadPref("filesOpen", false),  // Files card expanded
   filesTab: loadPref("filesTab", "send"),

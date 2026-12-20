@@ -267,6 +267,7 @@
           </span>
           <h3>Files</h3>
           <span id="files-summary" class="auth-summary">Send, fetch, or share by link</span>
+          <span class="led tab-led" id="files-led" hidden></span>
           <span id="files-badge" class="badge live" hidden>Link live</span>
         </button>
 
@@ -274,9 +275,11 @@
           <p id="files-offline" class="muted-row" hidden>Connect to send, fetch or share files with this server.</p>
 
           <div class="segmented files-tabs" id="files-tabs" role="tablist">
-            <button data-tab="send" role="tab">Send</button>
-            <button data-tab="receive" role="tab">Fetch</button>
-            <button data-tab="share" role="tab">Share by Link</button>
+            <!-- Each tab carries a lamp, so a transfer or a live link stays
+                 visible while another tab is open. -->
+            <button data-tab="send" role="tab"><span class="led tab-led" id="send-led" hidden></span>Send</button>
+            <button data-tab="receive" role="tab"><span class="led tab-led" id="recv-led" hidden></span>Fetch</button>
+            <button data-tab="share" role="tab"><span class="led tab-led" id="share-led" hidden></span>Share by Link</button>
           </div>
 
           <div class="files-pane" data-pane="send">
@@ -291,13 +294,25 @@
               <input id="send-remote" type="text" class="mono" value="~" spellcheck="false" autocomplete="off" />
               <button class="btn btn-small" id="send-browse">Browse…</button>
             </div>
+            <div class="xfer-row xfer-options">
+              <span class="xfer-spacer"></span>
+              <label class="checkbox"><input type="checkbox" id="send-compress" /><span>Compress into one archive</span></label>
+              <div class="segmented" id="send-format" role="radiogroup" aria-label="Archive format" hidden>
+                <button data-format="zip" role="radio">.zip</button>
+                <button data-format="tar.gz" role="radio">.tar.gz</button>
+              </div>
+            </div>
             <div class="xfer-actions">
-              <p class="field-hint">Folders are compressed for the trip and unpacked on arrival. Anything with the same name there is replaced.</p>
+              <p class="field-hint" id="send-hint">Folders are compressed for the trip and unpacked on arrival. Files with the same names there are overwritten; nothing else is removed.</p>
               <button class="btn btn-primary btn-small" id="send-go">Send</button>
             </div>
-            <div class="progress" id="send-progress" hidden>
-              <div class="progress-track"><div class="progress-fill"></div></div>
-              <span class="progress-label"></span>
+            <div class="progress-box" id="send-progress" hidden>
+              <span class="progress-what" id="send-what"></span>
+              <div class="progress">
+                <div class="progress-track"><div class="progress-fill"></div></div>
+                <span class="progress-label"></span>
+                <button class="btn btn-small" id="send-stop">Stop</button>
+              </div>
             </div>
           </div>
 
@@ -313,12 +328,16 @@
               <button class="btn btn-small" id="recv-pick">Choose…</button>
             </div>
             <div class="xfer-actions">
-              <p class="field-hint">Folders arrive whole. Anything with the same name here is replaced.</p>
+              <p class="field-hint">Folders arrive whole. Files with the same names here are overwritten; nothing else is removed.</p>
               <button class="btn btn-primary btn-small" id="recv-go">Fetch</button>
             </div>
-            <div class="progress" id="recv-progress" hidden>
-              <div class="progress-track"><div class="progress-fill"></div></div>
-              <span class="progress-label"></span>
+            <div class="progress-box" id="recv-progress" hidden>
+              <span class="progress-what" id="recv-what"></span>
+              <div class="progress">
+                <div class="progress-track"><div class="progress-fill"></div></div>
+                <span class="progress-label"></span>
+                <button class="btn btn-small" id="recv-stop">Stop</button>
+              </div>
             </div>
           </div>
 

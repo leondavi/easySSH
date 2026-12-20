@@ -473,6 +473,8 @@ pub struct AppState {
     /// the loser of the race for the local port would be recorded as a restore
     /// that failed — a red lamp over a tunnel that is working perfectly well.
     pub sweeping: Mutex<()>,
+    /// Sends and fetches in flight, for the window and the agent API alike.
+    pub transfers: crate::transfers::Registry,
 }
 
 impl AppState {
@@ -494,6 +496,7 @@ impl AppState {
         Self {
             inner: Mutex::new(inner),
             sweeping: Mutex::new(()),
+            transfers: Default::default(),
         }
     }
 }
