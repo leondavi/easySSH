@@ -42,7 +42,7 @@
     <nav class="tabs" aria-label="Pages">
       <span class="tab-ink" aria-hidden="true"></span>
       <a class="tab" href="#home" data-route="home">Home</a>
-      <a class="tab tab-agentic" href="#agentic" data-route="agentic"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg>Agentic SSH<span class="tab-new">New</span></a>
+      <a class="tab tab-agentic" href="#agentic" data-route="agentic"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg>Agentic SSH</a>
       <a class="tab" href="#features" data-route="features">Features</a>
       <a class="tab" href="#share" data-route="share">Share by Link</a>
       <a class="tab" href="#security" data-route="security">Security</a>
@@ -202,12 +202,13 @@
         <h2>Let your AI agent drive easySSH.</h2>
         <p>Ask Claude Code, Codex or Gemini CLI to deploy a folder, fetch the logs or open
           a tunnel, and it does it through easySSH, with your connections and keys, while you
-          watch every step. Deleting keys, passwords and trusting new servers stay with you.</p>
+          watch every step. You always know which agents are connected and what they did, and you
+          can cut them off in one click.</p>
         <div class="cta-row">
           <a class="btn btn-primary btn-lg" href="#agentic">Explore Agentic SSH <span aria-hidden="true">→</span></a>
         </div>
         <ul class="spot-points">
-          <li>Off until you turn it on</li><li>Your computer only</li><li>Live in the window</li>
+          <li>Off until you turn it on</li><li>See every agent at work</li><li>Stop them in one click</li>
         </ul>
       </div>
       <div class="spot-demo" aria-hidden="true">
@@ -289,8 +290,8 @@
       <h1>Your AI agent,<br /><span class="crab-text">at the controls.</span></h1>
       <p class="lead">Any agent that can run a command on your computer — Claude Code, Codex,
         Gemini CLI and the rest — can now use easySSH: your connections, your keys, your
-        tunnels. You watch every step in the window, and what only you should decide stays
-        with you.</p>
+        tunnels. You see which agent is working, on which server, and what it did, and one
+        click stops every agent at once.</p>
       <div class="cta-row">
         <a class="btn btn-primary btn-lg" href="#download">Get easySSH 1.7</a>
         <a class="btn btn-lg" href="#ag-setup">Set up your agent</a>
@@ -311,6 +312,39 @@
           <div class="msg you">great, now delete my old key</div>
           <div class="msg tool ask"><span class="tk">easySSH</span><b>ask_user</b> keys are yours to delete</div>
           <div class="msg agent">easySSH leaves that to you: SSH keys → Show in Folder.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: you're in control ─────────────────────────── -->
+<section class="section ctl-section">
+  <div class="wrap">
+    <div class="ctl-grid">
+      <div class="reveal">
+        <span class="kicker">You're in control</span>
+        <h2>Know what your agents are doing. Stop them in one click.</h2>
+        <ul class="ctl-list">
+          <li><span class="led green"></span><div><strong>See them at work.</strong><p>The light on <strong>Agent prompt</strong> stays green while agents can reach easySSH and blinks each time one acts. Servers an agent connects to light up in the sidebar, just like yours.</p></div></li>
+          <li><span class="led blue"></span><div><strong>Know who did what, and where.</strong><p><strong>Recent activity</strong> lists each agent by name with the server and what it did, refusals included. Its transfers carry its name, and connections it adds are marked <strong>Added by</strong> it.</p></div></li>
+          <li><span class="led red"></span><div><strong>Cut them off, instantly.</strong><p>Switch agent access off, or click <strong>Revoke Access</strong>: easySSH issues a new port and key, and every agent is locked out, mid-task. Disconnect a server and its session ends.</p></div></li>
+          <li><span class="led amber"></span><div><strong>Decide which servers they reach.</strong><p>Agents sign in only with keys you've already set up, to servers you've already trusted. A server that needs your password or a key passphrase stays out of their reach until you connect it yourself.</p></div></li>
+        </ul>
+      </div>
+      <div class="reveal" aria-hidden="true">
+        <div class="ctl-sheet glass">
+          <div class="ctl-title"><strong>AI agents</strong><span>Agents on this computer can use easySSH while access is on.</span></div>
+          <div class="ctl-status"><span class="led green"></span><span>On — listening on <code>127.0.0.1:52817</code></span><span class="switch" aria-checked="true"></span></div>
+          <div class="ctl-btns"><span class="ctl-btn">Copy Prompt</span><span class="ctl-btn ctl-revoke">Revoke Access</span></div>
+          <h5>Recent activity</h5>
+          <div class="ctl-rows">
+            <div><span class="led amber blink"></span><time>14:02:41</time><span><b>Claude Code</b>: running <code>tail -n 200 app.log</code> on web-1</span></div>
+            <div><span class="led green"></span><time>14:02:12</time><span><b>Claude Code</b>: connected to "web-1"</span></div>
+            <div><span class="led green"></span><time>13:58:30</time><span><b>Codex</b>: sent site to "staging"</span></div>
+            <div><span class="led red"></span><time>13:57:04</time><span><b>Codex</b>: refused: "db-prod" signs in with a password</span></div>
+            <div><span class="led red"></span><time>13:51:19</time><span><b>Claude Code</b>: refused: delete key id_rsa_old</span></div>
+          </div>
         </div>
       </div>
     </div>
@@ -483,6 +517,8 @@
         <div class="ans">No. It answers only on your computer's own <code>127.0.0.1</code>, needs a key that changes every launch and sits in a file only your account can read, and refuses anything that comes from a web browser.</div></details>
       <details class="glass reveal"><summary>How do I know what my agent did?</summary>
         <div class="ans">It all happens in the window as it goes: new connections in the sidebar, transfers in the Files card, a light on the Agent prompt button that blinks when an agent acts, and a list of recent activity under <strong>⋯</strong>. Connections an agent adds are marked <strong>Added by</strong> that agent.</div></details>
+      <details class="glass reveal"><summary>Can I see which agents are connected, and stop one?</summary>
+        <div class="ans">Yes. The light on <strong>Agent prompt</strong> blinks whenever an agent acts, servers it connects to light up in the sidebar, and <strong>Recent activity</strong> under <strong>⋯</strong> shows each agent by name with what it did and where. To stop them, switch agent access off or click <strong>Revoke Access</strong>: every agent is cut off at once. Agents can't sign in to a server that needs your password or a key passphrase, so those stay yours until you connect them.</div></details>
       <details class="glass reveal"><summary>Is it on by default?</summary>
         <div class="ans">No. Agent access stays off until you click <strong>Agent prompt</strong> and turn it on, and you can turn it off again from <strong>⋯</strong> beside the button.</div></details>
     </div>
