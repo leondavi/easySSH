@@ -1,7 +1,9 @@
 /* site.js — the website's only script, loaded at the end of index.html: drops
-   the no-js class, honours reduced motion in the hero scene, reveals sections
-   on scroll, runs the copy buttons and the share-link mock, and fills in the
-   download links, version and download count from the GitHub releases API. */
+   the no-js class, shows one page at a time behind the tabs (each page is a
+   `.page` with an id; the URL hash names it), honours reduced motion in the
+   hero scene, reveals sections on scroll, runs the copy buttons, the agent
+   setup tabs and the share-link mock, and fills in the download links,
+   version and download count from the GitHub releases API. */
 
 (() => {
   "use strict";
@@ -9,6 +11,103 @@
   const REPO = "leondavi/easySSH";
   const LATEST = `https://github.com/${REPO}/releases/latest`;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+  /* ── pages: one at a time, chosen by the URL hash ── */
+  const pages = [...document.querySelectorAll(".page")];
+  const tabsEl = document.querySelector(".tabs");
+  const ink = document.querySelector(".tab-ink");
+  const routeLinks = document.querySelectorAll("[data-route]");
+  const BASE_TITLE = document.title;
+  // Links from before the site had pages keep working.
+  const ALIAS = { "": "home", top: "home", agents: "agentic", "share-link": "share" };
+  let current = null;
+
+  function resolve(hash) {
+    const h = decodeURIComponent(hash.replace(/^#/, ""));
+    if (h in ALIAS) return { page: ALIAS[h] };
+    if (pages.some((p) => p.id === h)) return { page: h };
+    const el = h && document.getElementById(h);
+    const owner = el && el.closest(".page");
+    if (owner) return { page: owner.id, anchor: el };
+    return null; // e.g. #main from the skip link: stay where we are
+  }
+
+  function moveInk() {
+    const tab = tabsEl && tabsEl.querySelector('.tab[aria-current="page"]');
+    if (!tab || !ink) { ink && (ink.style.opacity = "0"); return; }
+    ink.style.opacity = "";
+    ink.style.width = `${tab.offsetWidth}px`;
+    ink.style.transform = `translateX(${tab.offsetLeft}px)`;
+    // Keep the active tab in view when the tab row scrolls (narrow screens).
+    const r = tab.getBoundingClientRect(), t = tabsEl.getBoundingClientRect();
+    if (r.left < t.left || r.right > t.right) tabsEl.scrollTo({ left: tab.offsetLeft - 40, behavior: "smooth" });
+  }
+
+  function show(route, first) {
+    if (!route) return;
+    const next = document.getElementById(route.page);
+    if (!next) return;
+    routeLinks.forEach((a) => {
+      if (a.dataset.route === route.page) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+    moveInk();
+    document.title = next.dataset.title ? `${next.dataset.title} — easySSH` : BASE_TITLE;
+
+    const land = () => {
+      if (route.anchor) route.anchor.scrollIntoView({ behavior: first ? "auto" : "smooth", block: "start" });
+      else window.scrollTo({ top: 0, behavior: "auto" });
+    };
+    if (next === current) { land(); return; }
+    const prev = current;
+    current = next;
+    const enter = () => {
+      pages.forEach((p) => p.classList.toggle("active", p === next));
+      if (prev) prev.classList.remove("leaving");
+      if (!first && !reduce.matches) {
+        next.classList.remove("entering"); void next.offsetWidth; next.classList.add("entering");
+      }
+      land();
+      // Replay the agent chat each time its page comes into view.
+      next.querySelectorAll(".play-me").forEach((c) => {
+        c.classList.remove("play"); void c.offsetWidth; c.classList.add("play");
+      });
+    };
+    if (prev && !first && !reduce.matches) {
+      prev.classList.add("leaving");
+      setTimeout(enter, 160);
+    } else enter();
+  }
+
+  if (pages.length) {
+    document.body.classList.add("paged");
+    show(resolve(location.hash) || { page: "home" }, true);
+    addEventListener("hashchange", () => show(resolve(location.hash)));
+    addEventListener("resize", moveInk);
+    // Fonts change tab widths once they arrive.
+    document.fonts?.ready.then(moveInk);
+    requestAnimationFrame(() => tabsEl && tabsEl.classList.add("ready"));
+  }
+
+  /* ── the home spotlight's chat plays once it scrolls into view ── */
+  const spotChat = document.querySelector(".spot-demo .chat");
+  if (spotChat && "IntersectionObserver" in window) {
+    const so = new IntersectionObserver((en) => {
+      if (en.some((e) => e.isIntersecting)) { spotChat.classList.add("play"); so.disconnect(); }
+    }, { threshold: 0.35 });
+    so.observe(spotChat);
+  }
+
+  /* ── agent setup: one panel per agent ── */
+  document.querySelectorAll(".seg-tabs button").forEach((b) => b.addEventListener("click", () => {
+    const box = b.closest(".ag-setup");
+    box.querySelectorAll(".seg-tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+    box.querySelectorAll(".ag-panel").forEach((pn) => {
+      const on = pn.dataset.panel === b.dataset.agent;
+      pn.hidden = !on;
+      if (on && !reduce.matches) { pn.classList.remove("entering"); void pn.offsetWidth; pn.classList.add("entering"); }
+    });
+  }));
 
   /* ── hero scene: honour reduced motion by freezing on a calm frame ── */
   const scene = document.getElementById("scene");

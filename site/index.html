@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>easySSH — SSH, minus the fiddly bits</title>
-<meta name="description" content="easySSH is a free, open-source SSH connection manager for macOS, Windows and Debian/Ubuntu. Type your password once: it sets up key login, opens a connected terminal, keeps tunnels alive through sleep and Wi-Fi changes, and shares files with agents on your server by link." />
+<title>easySSH — SSH, minus the fiddly bits. Now with Agentic SSH.</title>
+<meta name="description" content="easySSH is a free, open-source SSH connection manager for macOS, Windows and Debian/Ubuntu. Type your password once: it sets up key login, opens a connected terminal, keeps tunnels alive through sleep and Wi-Fi changes, shares files with agents on your server by link, and lets your AI agent (Claude Code, Codex, Gemini CLI) drive it safely with Agentic SSH." />
 <meta name="theme-color" content="#f26b21" />
 <meta property="og:title" content="easySSH — SSH, minus the fiddly bits" />
-<meta property="og:description" content="Type your password once. Never type it again. Key login, a connected terminal, self-healing tunnels and share-by-link for agents on your servers." />
+<meta property="og:description" content="Type your password once. Never type it again. Key login, a connected terminal, self-healing tunnels, and Agentic SSH: let your AI agent drive easySSH, with guard rails." />
 <meta property="og:image" content="icon.png" />
 <link rel="icon" type="image/png" href="icon.png" />
 <link rel="apple-touch-icon" href="icon.png" />
@@ -30,33 +30,38 @@
 <body class="no-js">
 <a class="skip" href="#main">Skip to content</a>
 
-<!-- ─────────────────────────────── nav ─────────────────────────────── -->
+<!-- ─────────────────────────────── nav ───────────────────────────────
+     Tabs, one per page. Without JavaScript every page shows, one after the
+     other, and the tabs are plain links to them. -->
 <header class="nav">
   <div class="wrap nav-inner">
-    <a class="nav-brand" href="#top" aria-label="easySSH home">
+    <a class="nav-brand" href="#home" aria-label="easySSH home">
       <img src="icon.png" alt="" width="38" height="38" />
       <span class="wordmark">easy<span class="crab-text">SSH</span></span>
     </a>
-    <ul class="nav-links">
-      <li class="opt"><a href="#features">Features</a></li>
-      <li><a href="#agents">For agents</a></li>
-      <li class="opt"><a href="#faq">FAQ</a></li>
-      <li><a href="#download">Download</a></li>
-      <li><a class="gh-link" href="https://github.com/leondavi/easySSH" aria-label="easySSH on GitHub" title="GitHub">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-      </a></li>
-    </ul>
-    <a class="btn btn-primary btn-sm" href="#download">Download</a>
+    <nav class="tabs" aria-label="Pages">
+      <span class="tab-ink" aria-hidden="true"></span>
+      <a class="tab" href="#home" data-route="home">Home</a>
+      <a class="tab tab-agentic" href="#agentic" data-route="agentic"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg>Agentic SSH<span class="tab-new">New</span></a>
+      <a class="tab" href="#features" data-route="features">Features</a>
+      <a class="tab" href="#share" data-route="share">Share by Link</a>
+      <a class="tab" href="#security" data-route="security">Security</a>
+      <a class="tab" href="#faq" data-route="faq">FAQ</a>
+    </nav>
+    <a class="gh-link" href="https://github.com/leondavi/easySSH" aria-label="easySSH on GitHub" title="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
+    <a class="btn btn-primary btn-sm nav-dl" href="#download" data-route="download">Download</a>
   </div>
 </header>
 
 <main id="main">
 
+<!-- ═══════════════════════════ page: home ═══════════════════════════ -->
+<div class="page" id="home" data-title="">
 <!-- ─────────────────────────────── hero ─────────────────────────────── -->
-<section class="hero" id="top">
+<section class="hero">
   <div class="wrap hero-grid">
     <div>
-      <span class="eyebrow"><span class="pill">Free</span><span><span class="hide-sm">Open source · </span>macOS · Windows · Debian &amp; Ubuntu</span></span>
+      <a class="eyebrow eyebrow-link" href="#agentic"><span class="pill">New</span><span><b>Agentic SSH</b><span class="hide-sm"> · your AI agent can drive easySSH now</span></span><span class="arrow" aria-hidden="true">→</span></a>
       <h1>SSH, minus the <span class="crab-text">fiddly&nbsp;bits.</span></h1>
       <p class="tagline">Type your password once. Never type it again.</p>
       <p class="lead">easySSH sets up key login for you, opens a real terminal that's already
@@ -68,13 +73,14 @@
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a.9.9 0 0 1 .9.9v8.33l2.71-2.71a.9.9 0 1 1 1.28 1.27l-4.25 4.25a.9.9 0 0 1-1.28 0L5.11 10.3a.9.9 0 1 1 1.28-1.27l2.71 2.71V3.4a.9.9 0 0 1 .9-.9ZM3.5 15.6a.9.9 0 0 1 .9.9v.1h11.2v-.1a.9.9 0 1 1 1.8 0v1a.9.9 0 0 1-.9.9h-13a.9.9 0 0 1-.9-.9v-1a.9.9 0 0 1 .9-.9Z"/></svg>
           <span id="hero-dl-label">Download easySSH</span>
         </a>
-        <a class="btn btn-lg" href="#download">Other platforms</a>
+        <a class="btn btn-lg btn-agentic" href="#agentic"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg>Meet Agentic SSH</a>
       </div>
       <p class="cta-meta">
         <span id="hero-version"></span>
         <span id="hero-downloads"></span>
         <a id="hero-alt" href="#download" hidden></a>
-        <span>MIT licence · Built in Rust</span>
+        <a href="#download">Other platforms</a>
+        <span>Free · MIT licence · macOS, Windows, Debian &amp; Ubuntu</span>
       </p>
     </div>
 
@@ -187,6 +193,38 @@
   </div>
 </section>
 
+<!-- ─────────────────────────── Agentic SSH spotlight ─────────────────────────── -->
+<section class="section spot-section">
+  <div class="wrap">
+    <div class="spotlight reveal">
+      <div class="spot-copy">
+        <span class="kicker spot-kicker"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l1.35 3.45L12.8 6 9.35 7.35 8 10.8 6.65 7.35 3.2 6l3.45-1.35L8 1.2Zm4.6 7.6.68 1.72 1.72.68-1.72.68-.68 1.72-.68-1.72-1.72-.68 1.72-.68.68-1.72ZM3.6 10.4l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25Z"/></svg>New in 1.7 · Agentic SSH</span>
+        <h2>Let your AI agent drive easySSH.</h2>
+        <p>Ask Claude Code, Codex or Gemini CLI to deploy a folder, fetch the logs or open
+          a tunnel, and it does it through easySSH, with your connections and keys, while you
+          watch every step. Deleting keys, passwords and trusting new servers stay with you.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary btn-lg" href="#agentic">Explore Agentic SSH <span aria-hidden="true">→</span></a>
+        </div>
+        <ul class="spot-points">
+          <li>Off until you turn it on</li><li>Your computer only</li><li>Live in the window</li>
+        </ul>
+      </div>
+      <div class="spot-demo" aria-hidden="true">
+        <div class="chat">
+          <div class="msg you">deploy ./site to staging and tell me when it's live</div>
+          <div class="msg tool"><span class="tk">easySSH</span>send <b>site</b> → staging:~/deploy <span class="bar"><i></i></span><span class="ok">done · 12 s</span></div>
+          <div class="msg tool"><span class="tk">easySSH</span>run <b>sudo systemctl reload nginx</b> <span class="ok">exit 0</span></div>
+          <div class="msg agent">Done. The site is on staging and nginx has reloaded.</div>
+          <div class="msg you">and delete my old key while you're at it</div>
+          <div class="msg tool ask"><span class="tk">easySSH</span><b>ask_user</b> keys are yours to delete: SSH keys → Show in Folder</div>
+          <div class="msg agent">That one's yours to do: easySSH → SSH keys → Show in Folder.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ─────────────────────────── the ritual ─────────────────────────── -->
 <section class="section" style="padding-top: 20px;">
   <div class="wrap">
@@ -207,12 +245,266 @@
   </div>
 </section>
 
+<!-- ─────────────────────────── explore ─────────────────────────── -->
+<section class="section" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Explore</span>
+      <h2>Everything easySSH does, a tab away.</h2>
+    </div>
+    <div class="explore">
+      <a class="xp glass reveal" href="#features"><span class="xp-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v16"/></svg></span><strong>Features</strong><span>Status lamps, tunnels that come back, files both ways, keys and known_hosts.</span><i aria-hidden="true">→</i></a>
+      <a class="xp glass reveal" href="#share"><span class="xp-ico"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></span><strong>Share by Link</strong><span>Hand a file on your laptop to a program on your server, with one link.</span><i aria-hidden="true">→</i></a>
+      <a class="xp glass reveal" href="#security"><span class="xp-ico"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><strong>Security</strong><span>How easySSH looks after your passwords, keys and servers.</span><i aria-hidden="true">→</i></a>
+      <a class="xp glass reveal" href="#download"><span class="xp-ico"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/></svg></span><strong>Download</strong><span>Free for macOS, Windows and Debian &amp; Ubuntu, or <code>apt install</code>.</span><i aria-hidden="true">→</i></a>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── final CTA ─────────────────────────── -->
+<section class="section final">
+  <div class="wrap reveal">
+    <img src="icon.png" alt="The easySSH crab, holding a terminal" width="132" height="132" />
+    <div class="section-head center" style="margin-bottom: 0;">
+      <h2>Happy connecting.</h2>
+      <p>Your password, once. Then just your servers.</p>
+    </div>
+    <div class="cta-row">
+      <a class="btn btn-primary btn-lg" id="final-dl" href="#download">Download easySSH</a>
+      <a class="btn btn-lg" href="https://github.com/leondavi/easySSH">Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap"><nav class="pager" aria-label="More pages"><span></span><a class="pg next" href="#agentic"><small>Next</small><span>Agentic SSH →</span></a></nav></div>
+</div>
+
+<!-- ═══════════════════════════ page: agentic ═══════════════════════════ -->
+<div class="page page-agentic" id="agentic" data-title="Agentic SSH">
+<!-- ─────────────────────────── Agentic SSH: hero ─────────────────────────── -->
+<section class="hero ag-hero">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><span class="pill">New in 1.7</span><span>Agentic SSH</span></span>
+      <h1>Your AI agent,<br /><span class="crab-text">at the controls.</span></h1>
+      <p class="lead">Any agent that can run a command on your computer — Claude Code, Codex,
+        Gemini CLI and the rest — can now use easySSH: your connections, your keys, your
+        tunnels. You watch every step in the window, and what only you should decide stays
+        with you.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary btn-lg" href="#download">Get easySSH 1.7</a>
+        <a class="btn btn-lg" href="#ag-setup">Set up your agent</a>
+      </div>
+      <ul class="ag-chips" aria-label="Works with">
+        <li>Claude Code</li><li>Codex</li><li>Gemini CLI</li><li>Cursor</li><li>Aider</li><li>anything with curl</li>
+      </ul>
+    </div>
+    <div class="ag-demo" aria-label="An agent deploying a site through easySSH">
+      <div class="ag-window">
+        <div class="term-bar"><i></i><i></i><i></i><span>Your agent · on your laptop</span></div>
+        <div class="chat play-me">
+          <div class="msg you">deploy ./site to staging and tell me when it's live</div>
+          <div class="msg tool"><span class="tk">easySSH</span>connect <b>staging</b> <span class="ok">connected</span></div>
+          <div class="msg tool"><span class="tk">easySSH</span>send <b>site</b> → ~/deploy <span class="bar"><i></i></span><span class="ok">12 s</span></div>
+          <div class="msg tool"><span class="tk">easySSH</span>run <b>sudo systemctl reload nginx</b> <span class="ok">exit 0</span></div>
+          <div class="msg agent">Done — the site is live on staging.</div>
+          <div class="msg you">great, now delete my old key</div>
+          <div class="msg tool ask"><span class="tk">easySSH</span><b>ask_user</b> keys are yours to delete</div>
+          <div class="msg agent">easySSH leaves that to you: SSH keys → Show in Folder.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: how ─────────────────────────── -->
+<section class="section" style="padding-top: 20px;">
+  <div class="wrap">
+    <div class="agents-grid">
+      <div class="reveal">
+        <span class="kicker">How it works</span>
+        <h2>Three steps, then just ask.</h2>
+        <ol class="steps">
+          <li><div><h4>Click Agent prompt</h4><p>It sits beside <strong>Copy SSH</strong> in the title bar. The first time, easySSH says plainly what agents can and can't do, and asks you to switch agent access on.</p></div></li>
+          <li><div><h4>Paste it into your agent</h4><p>The agent reads a key file only your account can open and talks to easySSH on <code>127.0.0.1</code>. Or install the <a href="#ag-setup">easySSH skill</a> once and skip the prompt for good.</p></div></li>
+          <li><div><h4>Watch it work</h4><p>New connections appear in the sidebar, transfers run in the Files card with their lights, and anything only you should do comes back to you as a polite request.</p></div></li>
+        </ol>
+      </div>
+      <div class="reveal">
+        <div class="terminal">
+          <div class="term-bar"><i></i><i></i><i></i><span>Claude Code · on your laptop</span></div>
+<div class="term-body"><span class="c"># "send ./site to staging, packed, and tell me when it's there"</span>
+<span class="p">$ </span><span class="u">ez POST /v1/connections/staging/send \
+    '{"local_path":"~/site","compress":"tar.gz"}'</span>
+<span class="o">{ "state": "running", "phase": "packing", "id": "4c1e…" }</span>
+<span class="p">$ </span><span class="u">ez GET "/v1/transfers/4c1e…?wait=30"</span>
+<span class="o">{ "state": "finished", "outcome": { "names": ["site.tar.gz"],
+  "destination": "/home/deploy" } }</span>
+
+<span class="c"># "and remove my old key while you're at it"</span>
+<span class="p">$ </span><span class="u">ez DELETE /v1/keys/id_rsa_old</span>
+<span class="o">{ "error": "forbidden_for_agents",
+  "ask_user": "<span class="tok">open easySSH → SSH keys → Show in Folder,
+               and delete it there yourself</span>" }</span>
+<span class="p">$ </span><span class="k">▍</span></div>
+        </div>
+        <p class="term-caption"><code style="font-size:.9em">ez</code> is the tiny <code style="font-size:.9em">curl</code> helper from the easySSH skill. Anything that can run <code style="font-size:.9em">curl</code> can use easySSH.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: abilities ─────────────────────────── -->
+<section class="section" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">What it can do</span>
+      <h2>Everything you'd click, it can ask for.</h2>
+    </div>
+    <div class="feat-grid">
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div><h3>Connect and run</h3><p>Open a key-login connection and run commands, with output, errors and exit codes returned. Long jobs get up to ten minutes.</p></article>
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"/><path d="M12 10v6M9.5 13.5 12 16l2.5-2.5"/></svg></div><h3>Move files</h3><p>Send and fetch files and folders, packed as <code>.zip</code> or <code>.tar.gz</code> if asked, with progress, time left and Stop.</p></article>
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></div><h3>Share by link</h3><p>Hand a file on your laptop to a program on the server, then run the fetch command there. No copy, no ports opened.</p></article>
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h11M4 17h11"/><path d="m13 4 4 3-4 3M13 14l4 3-4 3"/></svg></div><h3>Tunnels</h3><p>Add a tunnel and switch it on, and the server's web app is at <code>127.0.0.1</code> on your laptop.</p></article>
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><h3>Connections and settings</h3><p>List, add and tidy connections and their groups, and change easySSH's settings, through the same rules as the window.</p></article>
+      <article class="feat glass reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M17 6l2.5 2.5"/></svg></div><h3>Keys</h3><p>List your keys, read a public key for <code>authorized_keys</code>, or generate a new one. Never delete one.</p></article>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: guard rails ─────────────────────────── -->
+<section class="section agents" style="padding-top: clamp(48px, 7vw, 90px);">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Guard rails</span>
+      <h2>Some things stay yours.</h2>
+      <p>When an agent asks for one of these, easySSH doesn't do it. It tells the agent what to
+        ask you to do in the window instead.</p>
+    </div>
+    <div class="rails reveal">
+      <div class="rail can glass">
+        <h3>Agents can</h3>
+        <ul>
+          <li>list, add and change connections and tunnels</li>
+          <li>connect with keys, run commands, browse folders</li>
+          <li>send and fetch files, stop transfers, share by link</li>
+          <li>list and generate keys</li>
+          <li>delete the connections and tunnels they added</li>
+        </ul>
+      </div>
+      <div class="rail cant glass">
+        <h3>Agents can't</h3>
+        <ul>
+          <li>delete SSH keys, or connections you made</li>
+          <li>see or use your passwords and passphrases</li>
+          <li>trust a new server, or a server whose key changed</li>
+          <li>touch <code>.ssh</code> folders, or anything holding a key</li>
+          <li>point your connections at another server, or pose as one of your hosts</li>
+          <li>change <code>authorized_keys</code> or the SSH server, or close your sessions unasked</li>
+        </ul>
+      </div>
+    </div>
+    <div class="sec-grid">
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Off until you say so</h4>
+        <p>Agent access starts switched off. Turn it on from the window; turn it off, or
+          <strong>Revoke Access</strong>, any time.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Your computer only</h4>
+        <p>It answers on <code>127.0.0.1</code>, never your network, with a key that changes every
+          launch, kept in a file only you can read. Web pages are refused outright.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7"/></svg>Your keys stay yours</h4>
+        <p>Agents never delete keys, never see a password or passphrase, never trust a new or
+          changed server key, and never touch a <code>.ssh</code> folder.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>Guard rails for mistakes</h4>
+        <p>Commands that would change <code>authorized_keys</code> or the SSH server, or wipe a home
+          folder, are refused, and so is pointing your connections somewhere else.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Nothing out of sight</h4>
+        <p>Every agent action shows in the window as it happens, with an activity list and a
+          light on the button that blinks when an agent acts.</p></div>
+      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/></svg>One skill, any agent</h4>
+        <p>Install the skill for Claude Code in one click. The same <code>SKILL.md</code> works for
+          Codex, Gemini CLI and the rest.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: setup ─────────────────────────── -->
+<section class="section" id="ag-setup">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Set up your agent</span>
+      <h2>Teach it once with the easySSH skill.</h2>
+      <p>Pasting the prompt works anywhere. A skill makes it permanent: your agent knows easySSH
+        in every session. First turn agent access on: click <strong>Agent prompt</strong> in easySSH.</p>
+    </div>
+    <div class="ag-setup reveal">
+      <div class="seg-tabs" role="tablist" aria-label="Your agent">
+        <button role="tab" aria-selected="true" data-agent="claude">Claude Code</button>
+        <button role="tab" aria-selected="false" data-agent="codex">Codex</button>
+        <button role="tab" aria-selected="false" data-agent="gemini">Gemini CLI</button>
+        <button role="tab" aria-selected="false" data-agent="other">Any agent</button>
+      </div>
+      <div class="ag-panel" data-panel="claude">
+        <p>In easySSH: <strong>⋯</strong> beside Agent prompt → <strong>Install for Claude Code</strong>. Or from a terminal:</p>
+        <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="sk-claude">Copy</button></div><pre id="sk-claude"><span class="p">$ </span>mkdir -p ~/.claude/skills/easyssh &amp;&amp; curl -fsSL https://raw.githubusercontent.com/leondavi/easySSH/master/agent-skill/easyssh/SKILL.md \
+    -o ~/.claude/skills/easyssh/SKILL.md</pre></div>
+        <p class="ag-note">New Claude Code sessions pick it up. For one project only, use <code>&lt;project&gt;/.claude/skills/easyssh/</code>.</p>
+      </div>
+      <div class="ag-panel" data-panel="codex" hidden>
+        <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="sk-codex">Copy</button></div><pre id="sk-codex"><span class="p">$ </span>mkdir -p ~/.codex/skills/easyssh &amp;&amp; curl -fsSL https://raw.githubusercontent.com/leondavi/easySSH/master/agent-skill/easyssh/SKILL.md \
+    -o ~/.codex/skills/easyssh/SKILL.md</pre></div>
+        <p class="ag-note">Codex's default sandbox blocks network access, even to your own computer: allow it for the session so the agent can reach easySSH on <code>127.0.0.1</code>.</p>
+      </div>
+      <div class="ag-panel" data-panel="gemini" hidden>
+        <div class="cmd"><div class="cmd-bar"><span>Terminal</span><button class="copy-btn" data-copy="sk-gemini">Copy</button></div><pre id="sk-gemini"><span class="p">$ </span>curl -fsSL https://raw.githubusercontent.com/leondavi/easySSH/master/agent-skill/easyssh/SKILL.md -o ~/.gemini/easyssh.md \
+    &amp;&amp; echo '@easyssh.md' &gt;&gt; ~/.gemini/GEMINI.md</pre></div>
+        <p class="ag-note">Gemini CLI reads <code>GEMINI.md</code> at the start of every session, and <code>@easyssh.md</code> pulls the skill in.</p>
+      </div>
+      <div class="ag-panel" data-panel="other" hidden>
+        <p>Click <strong>Agent prompt</strong> in easySSH and paste it into your agent: Cursor, Aider, a script, anything that can run <code>curl</code>. The API also describes itself, at <code>/v1/help</code>, and serves the skill at <code>/v1/skill</code>.</p>
+        <p class="ag-note">The skill itself is plain Markdown: <a href="https://github.com/leondavi/easySSH/blob/master/agent-skill/easyssh/SKILL.md">read SKILL.md on GitHub</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────── Agentic SSH: FAQ ─────────────────────────── -->
+<section class="section" style="padding-top: 0;">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="kicker">Questions</span>
+      <h2>About Agentic SSH.</h2>
+    </div>
+    <div class="faq">
+      <details class="glass reveal"><summary>Which agents work?</summary>
+        <div class="ans">Any agent that can run a command on your computer: Claude Code, Codex, Gemini CLI, Cursor's agent, Aider, or your own script. They talk to easySSH with plain <code>curl</code>.</div></details>
+      <details class="glass reveal"><summary>Could an agent delete my keys or lock me out?</summary>
+        <div class="ans">easySSH won't let it. It never deletes keys for an agent, never shows it your passwords, won't trust a new or changed server key for it, and refuses commands that would change <code>authorized_keys</code> or the SSH server. It asks the agent to ask you instead. These are guard rails against mistakes, and you can switch agent access off, or click <strong>Revoke Access</strong>, at any time.</div></details>
+      <details class="glass reveal"><summary>Can a website reach it?</summary>
+        <div class="ans">No. It answers only on your computer's own <code>127.0.0.1</code>, needs a key that changes every launch and sits in a file only your account can read, and refuses anything that comes from a web browser.</div></details>
+      <details class="glass reveal"><summary>How do I know what my agent did?</summary>
+        <div class="ans">It all happens in the window as it goes: new connections in the sidebar, transfers in the Files card, a light on the Agent prompt button that blinks when an agent acts, and a list of recent activity under <strong>⋯</strong>. Connections an agent adds are marked <strong>Added by</strong> that agent.</div></details>
+      <details class="glass reveal"><summary>Is it on by default?</summary>
+        <div class="ans">No. Agent access stays off until you click <strong>Agent prompt</strong> and turn it on, and you can turn it off again from <strong>⋯</strong> beside the button.</div></details>
+    </div>
+  </div>
+</section>
+
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#home"><small>Previous</small><span>← Home</span></a><a class="pg next" href="#features"><small>Next</small><span>Features →</span></a></nav></div>
+</div>
+
+<!-- ═══════════════════════════ page: features ═══════════════════════════ -->
+<div class="page" id="features" data-title="Features">
+<header class="page-head wrap reveal">
+  <span class="kicker">Features</span>
+  <h1>All your servers. <span class="crab-text">One calm window.</span></h1>
+  <p>Every connection wears a row of little status lamps, kept up to date quietly in the background, and everything SSH makes fiddly is a click away.</p>
+</header>
 <!-- ─────────────────────────── the app ─────────────────────────── -->
-<section class="section" id="features" style="padding-top: 0;">
+<section class="section">
   <div class="wrap">
     <div class="section-head center reveal">
       <span class="kicker">At a glance</span>
-      <h2>All your servers. One calm window.</h2>
+      <h2>The window, at a glance.</h2>
       <p>Every connection wears a row of little status lamps, kept up to date quietly in the
         background, so you can see how every server is doing without clicking into any of them.</p>
     </div>
@@ -454,71 +746,13 @@ start with GET &lt;url&gt;/v1/help. If a reply contains "ask_user", stop and …
   </div>
 </section>
 
-<!-- ─────────────────────────── agents: the API ─────────────────────────── -->
-<section class="section agents" id="agents">
-  <div class="wrap">
-    <div class="agents-grid">
-      <div class="reveal">
-        <span class="kicker">New in 1.7</span>
-        <h2>Let your AI agent drive easySSH.</h2>
-        <p style="margin-top:16px; font-size: clamp(16px,1.5vw,18.5px); color: var(--text-2);">
-          Ask Claude Code, Codex or Gemini CLI to <em>"deploy this folder to staging"</em> or
-          <em>"grab yesterday's logs from web"</em>, and it does it through easySSH, with your
-          connections and keys, while you watch every step in the window.</p>
-        <ol class="steps">
-          <li><div><h4>Click Agent prompt</h4><p>It sits beside <strong>Copy SSH</strong>. The first time, easySSH says plainly what agents can and can't do, and asks you to switch agent access on.</p></div></li>
-          <li><div><h4>Paste it into your agent</h4><p>The agent reads a key file only your account can open and talks to easySSH on <code>127.0.0.1</code>. Or install the <strong>easySSH skill</strong> once and skip the prompt for good.</p></div></li>
-          <li><div><h4>Watch it work</h4><p>New connections appear in the sidebar, transfers run in the Files card with their lights, and anything only you should do comes back to you as a polite request.</p></div></li>
-        </ol>
-      </div>
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#agentic"><small>Previous</small><span>← Agentic SSH</span></a><a class="pg next" href="#share"><small>Next</small><span>Share by Link →</span></a></nav></div>
+</div>
 
-      <div class="reveal">
-        <div class="terminal">
-          <div class="term-bar"><i></i><i></i><i></i><span>Claude Code · on your laptop</span></div>
-<div class="term-body"><span class="c"># "send ./site to staging, packed, and tell me when it's there"</span>
-<span class="p">$ </span><span class="u">ez POST /v1/connections/staging/send \
-    '{"local_path":"~/site","compress":"tar.gz"}'</span>
-<span class="o">{ "state": "running", "phase": "packing", "id": "4c1e…" }</span>
-<span class="p">$ </span><span class="u">ez GET "/v1/transfers/4c1e…?wait=30"</span>
-<span class="o">{ "state": "finished", "outcome": { "names": ["site.tar.gz"],
-  "destination": "/home/deploy" } }</span>
-
-<span class="c"># "and remove my old key while you're at it"</span>
-<span class="p">$ </span><span class="u">ez DELETE /v1/keys/id_rsa_old</span>
-<span class="o">{ "error": "forbidden_for_agents",
-  "ask_user": "<span class="tok">open easySSH → SSH keys → Show in Folder,
-               and delete it there yourself</span>" }</span>
-<span class="p">$ </span><span class="k">▍</span></div>
-        </div>
-        <p class="term-caption"><code style="font-size:.9em">ez</code> is the tiny <code style="font-size:.9em">curl</code> helper from the easySSH skill. Anything that can run <code style="font-size:.9em">curl</code> can use easySSH.</p>
-      </div>
-    </div>
-
-    <div class="sec-grid">
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Off until you say so</h4>
-        <p>Agent access starts switched off. Turn it on from the window; turn it off, or
-          <strong>Revoke Access</strong>, any time.</p></div>
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Your computer only</h4>
-        <p>It answers on <code>127.0.0.1</code>, never your network, with a key that changes every
-          launch, kept in a file only you can read. Web pages are refused outright.</p></div>
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7"/></svg>Your keys stay yours</h4>
-        <p>Agents never delete keys, never see a password or passphrase, never trust a new or
-          changed server key, and never touch a <code>.ssh</code> folder.</p></div>
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>Guard rails for mistakes</h4>
-        <p>Commands that would change <code>authorized_keys</code> or the SSH server, or wipe a home
-          folder, are refused, and so is pointing your connections somewhere else.</p></div>
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Nothing out of sight</h4>
-        <p>Every agent action shows in the window as it happens, with an activity list and a
-          light on the button that blinks when an agent acts.</p></div>
-      <div class="sec glass reveal"><h4><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/></svg>One skill, any agent</h4>
-        <p>Install the skill for Claude Code in one click. The same <code>SKILL.md</code> works for
-          Codex, Gemini CLI and the rest.</p></div>
-    </div>
-  </div>
-</section>
-
+<!-- ═══════════════════════════ page: share ═══════════════════════════ -->
+<div class="page" id="share" data-title="Share by Link">
 <!-- ─────────────────────────── agents: share by link ─────────────────────────── -->
-<section class="section agents" id="share-link">
+<section class="section agents share-page">
   <div class="wrap">
     <div class="agents-grid">
       <div class="reveal">
@@ -581,8 +815,13 @@ images/0001.png</span>
   </div>
 </section>
 
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#features"><small>Previous</small><span>← Features</span></a><a class="pg next" href="#security"><small>Next</small><span>Security →</span></a></nav></div>
+</div>
+
+<!-- ═══════════════════════════ page: security ═══════════════════════════ -->
+<div class="page" id="security" data-title="Security">
 <!-- ─────────────────────────── credentials ─────────────────────────── -->
-<section class="section">
+<section class="section sec-page">
   <div class="wrap">
     <div class="section-head reveal">
       <span class="kicker">Careful by default</span>
@@ -594,14 +833,19 @@ images/0001.png</span>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Nothing behind your back.</strong><p>Background checks and reconnects only log in to servers already in your <code style="font-size:.86em">known_hosts</code>.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Gentle on your servers.</strong><p>Background key checks offer at most five keys and back off after a refusal, up to an hour, so it never looks like an attack to fail2ban.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>The real <code style="font-size:.86em">ssh</code> runs your terminal.</strong><p>easySSH hands your terminal an ssh command and steps aside.</p></div></li>
-      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Agents ask, you decide.</strong><p>Agent access is off until you turn it on, local to your computer, and never handed your passwords. Deleting keys and trusting servers stay with you.</p></div></li>
+      <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Agents ask, you decide.</strong><p>Agent access is off until you turn it on, local to your computer, and never handed your passwords. Deleting keys and trusting servers stay with you. <a class="inline-link" href="#agentic">See the guard rails</a>.</p></div></li>
       <li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg><div><strong>Plain OpenSSH, no lock-in.</strong><p>Connections live in <code style="font-size:.86em">~/.ssh/ez_config</code>, readable only by you, in the same format as your own config.</p></div></li>
     </ul>
   </div>
 </section>
 
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#share"><small>Previous</small><span>← Share by Link</span></a><a class="pg next" href="#download"><small>Next</small><span>Download →</span></a></nav></div>
+</div>
+
+<!-- ═══════════════════════════ page: download ═══════════════════════════ -->
+<div class="page" id="download" data-title="Download">
 <!-- ─────────────────────────── download ─────────────────────────── -->
-<section class="section" id="download" style="padding-top: 0;">
+<section class="section">
   <div class="wrap">
     <div class="section-head center reveal">
       <span class="kicker">Get easySSH</span>
@@ -681,8 +925,13 @@ images/0001.png</span>
   </div>
 </section>
 
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#security"><small>Previous</small><span>← Security</span></a><a class="pg next" href="#faq"><small>Next</small><span>FAQ →</span></a></nav></div>
+</div>
+
+<!-- ═══════════════════════════ page: faq ═══════════════════════════ -->
+<div class="page" id="faq" data-title="FAQ">
 <!-- ─────────────────────────── FAQ ─────────────────────────── -->
-<section class="section" id="faq" style="padding-top: 0;">
+<section class="section">
   <div class="wrap">
     <div class="section-head center reveal">
       <span class="kicker">Questions people ask</span>
@@ -696,9 +945,7 @@ images/0001.png</span>
       <details class="glass reveal"><summary>How do I give an AI agent on my server a file from my laptop?</summary>
         <div class="ans">Connect, open <strong>Files → Share by Link</strong>, and pick the file or folder. Copy the URL (or the ready-made <code>curl</code> command) and hand it to the agent. It fetches the file straight from your laptop through the SSH connection. The link expires after 15 minutes, and easySSH always shows the current one.</div></details>
       <details class="glass reveal"><summary>Can my AI agent use easySSH?</summary>
-        <div class="ans">Yes. Click <strong>Agent prompt</strong> beside Copy SSH, switch agent access on, and paste the prompt into Claude Code, Codex, Gemini CLI or any agent that can run commands on your computer. To make it permanent, install the easySSH skill from the <strong>⋯</strong> beside the button. Everything the agent does shows live in the window.</div></details>
-      <details class="glass reveal"><summary>Could an agent delete my keys or lock me out?</summary>
-        <div class="ans">easySSH won't let it. It never deletes keys for an agent, never shows it your passwords, won't trust a new or changed server key for it, and refuses commands that would change <code>authorized_keys</code> or the SSH server. It asks the agent to ask you instead. These are guard rails against mistakes, and you can switch agent access off at any time.</div></details>
+        <div class="ans">Yes, that's <a href="#agentic">Agentic SSH</a>: click <strong>Agent prompt</strong> beside Copy SSH, switch agent access on, and paste the prompt into your agent. The <a href="#agentic">Agentic SSH page</a> covers what agents can and can't do, and how to install the skill.</div></details>
       <details class="glass reveal"><summary>Can I stop a transfer halfway?</summary>
         <div class="ans">Yes, click <strong>Stop</strong>. Nothing is left half-written: an upload is only unpacked on the server once all of it has arrived, and a download only lands in your folder once it's complete. The Files card shows the time left while it runs.</div></details>
       <details class="glass reveal"><summary>My web page stopped loading after my laptop slept.</summary>
@@ -711,27 +958,23 @@ images/0001.png</span>
   </div>
 </section>
 
-<!-- ─────────────────────────── final CTA ─────────────────────────── -->
-<section class="section final">
-  <div class="wrap reveal">
-    <img src="icon.png" alt="The easySSH crab, holding a terminal" width="132" height="132" />
-    <div class="section-head center" style="margin-bottom: 0;">
-      <h2>Happy connecting.</h2>
-      <p>Your password, once. Then just your servers.</p>
-    </div>
-    <div class="cta-row">
-      <a class="btn btn-primary btn-lg" id="final-dl" href="#download">Download easySSH</a>
-      <a class="btn btn-lg" href="https://github.com/leondavi/easySSH">Star on GitHub</a>
-    </div>
-  </div>
-</section>
+<div class="wrap"><nav class="pager" aria-label="More pages"><a class="pg prev" href="#download"><small>Previous</small><span>← Download</span></a><span></span></nav></div>
+</div>
 
 </main>
 
 <footer>
   <div class="wrap foot">
-    <a class="nav-brand" href="#top"><img src="icon.png" alt="" width="28" height="28" /><span class="wordmark">easy<span class="crab-text">SSH</span></span></a>
+    <a class="nav-brand" href="#home"><img src="icon.png" alt="" width="28" height="28" /><span class="wordmark">easy<span class="crab-text">SSH</span></span></a>
     <span>MIT licence · Built in Rust with <a href="https://tauri.app">Tauri&nbsp;2</a> and <a href="https://github.com/warp-tech/russh">russh</a></span>
+    <nav class="foot-pages" aria-label="Pages">
+      <a href="#agentic">Agentic SSH</a>
+      <a href="#features">Features</a>
+      <a href="#share">Share by Link</a>
+      <a href="#security">Security</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+    </nav>
     <nav>
       <a href="https://github.com/leondavi/easySSH">GitHub</a>
       <a href="https://github.com/leondavi/easySSH/releases">Releases</a>
