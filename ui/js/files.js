@@ -559,7 +559,8 @@ listen("transfer-finished", (e) => {
     const what = t.outcome?.names?.join(", ") || t.name;
     toast(dir === "send"
       ? `${who}Sent ${what} to ${t.outcome?.destination ?? t.to}${on}`
-      : `${who}Fetched ${what} into ${t.outcome?.destination ?? t.to}`, "success", 7000);
+      : `${who}Fetched ${what} into ${t.outcome?.destination ?? t.to}`, "success", 7000,
+      t.outcome?.note || "");
   } else if (t.state === "cancelled") {
     toast(dir === "send"
       ? `${who}Stopped sending ${t.name} — nothing was changed on the server`
