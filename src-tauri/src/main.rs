@@ -416,6 +416,7 @@ fn main() {
             commands::list_remote_dir,
             commands::default_receive_dir,
             commands::pick_local_path,
+            commands::local_path_kind,
             commands::publish_status,
             commands::publish_choose,
             commands::publish_serving,

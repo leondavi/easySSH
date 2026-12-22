@@ -75,7 +75,7 @@ function renderFiles(p, st) {
   if (!live) return;
 
   // Send.
-  setChip($("send-local"), f.sendPath, f.sendKind, "Choose a file or folder on this computer");
+  setChip($("send-local"), f.sendPath, f.sendKind, "Choose or drop a file or folder from this computer");
   syncInput($("send-remote"), f.sendRemote);
   $("send-compress").checked = f.sendCompress;
   $("send-format").hidden = !f.sendCompress;
@@ -95,7 +95,7 @@ function renderFiles(p, st) {
 
   // Share by link.
   setChip($("share-local"), pub?.path, pub?.is_dir ? "folder" : "file",
-          "Choose a file or folder to share");
+          "Choose or drop a file or folder to share");
   $("share-live").hidden = !pub;
   if (pub) {
     $("share-switch").setAttribute("aria-checked", String(pub.serving));
@@ -432,13 +432,18 @@ for (const b of $("files-tabs").children) {
 
 const withSelected = (fn) => async () => { const p = selected(); if (p) await fn(p, filesOf(p.id)); };
 
+/** Make a local file or folder the thing to send, from a dialog or a drop. */
+function setSendPath(f, path, kind) {
+  f.sendPath = path; f.sendKind = kind;
+  renderDetail();
+}
 $("send-pick-file").addEventListener("click", withSelected(async (p, f) => {
   const path = await pickLocal("file", "Choose a file to send").catch(fail);
-  if (path) { f.sendPath = path; f.sendKind = "file"; renderDetail(); }
+  if (path) setSendPath(f, path, "file");
 }));
 $("send-pick-folder").addEventListener("click", withSelected(async (p, f) => {
   const path = await pickLocal("folder", "Choose a folder to send").catch(fail);
-  if (path) { f.sendPath = path; f.sendKind = "folder"; renderDetail(); }
+  if (path) setSendPath(f, path, "folder");
 }));
 $("send-remote").addEventListener("input", (e) => {
   const p = selected(); if (p) filesOf(p.id).sendRemote = e.target.value;
@@ -480,7 +485,10 @@ $("recv-stop").addEventListener("click", withSelected((p) => stopTransfer(p, "re
 async function shareChoose(p, kind) {
   const path = await pickLocal(kind, kind === "folder" ? "Choose a folder to share" : "Choose a file to share")
     .catch(fail);
-  if (!path) return;
+  if (path) await sharePath(p, path);
+}
+/** Share a local file or folder by link, from a dialog or a drop. */
+async function sharePath(p, path) {
   try {
     const status = await invoke("publish_choose", { profileId: p.id, path });
     setPublish(p.id, status);

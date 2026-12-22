@@ -114,6 +114,14 @@ pub(crate) fn receive_dir() -> Option<PathBuf> {
     Some(d)
 }
 
+/// Whether a local path, such as one dropped onto the window, is a file or a
+/// folder: `file`, `folder`, or `None` when it does not exist.
+#[tauri::command]
+pub fn local_path_kind(path: String) -> Option<&'static str> {
+    let meta = std::fs::metadata(&path).ok()?;
+    Some(if meta.is_dir() { "folder" } else { "file" })
+}
+
 /// Ask the user for a file or a folder on this machine.
 ///
 /// `kind` is `file` or `folder`. One dialog cannot offer both on every
