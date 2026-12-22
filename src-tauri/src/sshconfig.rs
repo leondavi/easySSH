@@ -25,12 +25,14 @@ struct Block {
 }
 
 impl Block {
-    /// Fill anything unset from `other` — how OpenSSH applies `Host *` defaults.
+    /// Fill anything still unset from `other`. OpenSSH reads every block that
+    /// matches a host in file order and keeps the first value it sees for each
+    /// directive, so folding the matching blocks in order through this gives
+    /// what `ssh <alias>` would use — a `Host *` above a host's own block
+    /// overrides it, and one below only fills the gaps.
     fn inherit(&mut self, other: &Block) {
-        self.hostname
-            .get_or_insert_with(|| other.hostname.clone().unwrap_or_default());
-        if self.hostname.as_deref() == Some("") {
-            self.hostname = None;
+        if self.hostname.is_none() {
+            self.hostname = other.hostname.clone();
         }
         if self.user.is_none() {
             self.user = other.user.clone();
@@ -42,6 +44,22 @@ impl Block {
             self.identity_file = other.identity_file.clone();
         }
     }
+}
+
+/// Does a `Host` line's pattern list select `name`? As in OpenSSH, any
+/// matching `!pattern` rules the block out whatever else matches, and the
+/// comparison is case-sensitive (`ssh myh` does not match `Host MYH`).
+fn host_matches(patterns: &[String], name: &str) -> bool {
+    let mut matched = false;
+    for pattern in patterns {
+        match pattern.strip_prefix('!') {
+            Some(negated) if glob_match(negated, name) => return false,
+            Some(_) => {}
+            None if glob_match(pattern, name) => matched = true,
+            None => {}
+        }
+    }
+    matched
 }
 
 // ─────────────────────────────────────────────────────────── locations
@@ -189,13 +207,6 @@ pub fn parse_config(path: &Path) -> Result<Vec<SshHostEntry>> {
     let mut visited = Vec::new();
     collect(path, &mut blocks, &mut visited, 0);
 
-    // `Host *` supplies defaults for everything else.
-    let defaults = blocks
-        .iter()
-        .find(|(patterns, _)| patterns.iter().any(|p| p == "*"))
-        .map(|(_, b)| b.clone())
-        .unwrap_or_default();
-
     let mut out: Vec<SshHostEntry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
@@ -206,11 +217,17 @@ pub fn parse_config(path: &Path) -> Result<Vec<SshHostEntry>> {
                 continue;
             }
             if !seen.insert(pattern.clone()) {
-                continue; // first block wins, as OpenSSH does
+                continue; // listed once, from the first block that names it
             }
 
-            let mut resolved = block.clone();
-            resolved.inherit(&defaults);
+            // Every block that selects this alias contributes, in file order,
+            // the first value winning — `Host *` and friends included.
+            let mut resolved = Block::default();
+            for (other_patterns, other) in &blocks {
+                if host_matches(other_patterns, pattern) {
+                    resolved.inherit(other);
+                }
+            }
 
             out.push(SshHostEntry {
                 alias: pattern.clone(),
@@ -247,18 +264,17 @@ fn collect(
     }
     visited.push(canonical);
 
-    let Ok(text) = fs::read_to_string(path) else {
+    // Lossy rather than strict: one byte in another encoding, in a comment
+    // say, should not hide every host in the file.
+    let Ok(bytes) = fs::read(path) else {
         return;
     };
+    let text = String::from_utf8_lossy(&bytes);
     let source = path.display().to_string();
     let mut current: Option<(Vec<String>, Block)> = None;
 
     for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((keyword, value)) = split_directive(line) else {
+        let Some((keyword, args)) = split_directive(raw) else {
             continue;
         };
         let key = keyword.to_ascii_lowercase();
@@ -268,10 +284,8 @@ fn collect(
                 if let Some(block) = current.take() {
                     blocks.push(block);
                 }
-                let patterns: Vec<String> =
-                    value.split_whitespace().map(|s| s.to_string()).collect();
                 current = Some((
-                    patterns,
+                    args,
                     Block {
                         source: source.clone(),
                         ..Default::default()
@@ -286,7 +300,7 @@ fn collect(
                 }
             }
             "include" => {
-                for pattern in value.split_whitespace() {
+                for pattern in &args {
                     for included in resolve_include(pattern, path) {
                         // easySSH's own file is included from the user's config
                         // so that `ssh <alias>` works, but its hosts are already
@@ -303,13 +317,16 @@ fn collect(
                 let Some((_, block)) = current.as_mut() else {
                     continue; // a directive before any Host is a global default we ignore
                 };
+                // Single-value directives: ssh takes the first argument, and
+                // within a block, as across blocks, the first line wins.
+                let value = args[0].clone();
                 match key.as_str() {
-                    "hostname" => block.hostname = Some(unquote(value)),
-                    "user" => block.user = Some(unquote(value)),
-                    "port" => block.port = value.parse().ok(),
+                    "hostname" if block.hostname.is_none() => block.hostname = Some(value),
+                    "user" if block.user.is_none() => block.user = Some(value),
+                    "port" if block.port.is_none() => block.port = value.parse().ok(),
                     // Only the first IdentityFile is offered in the UI; ssh would try all.
                     "identityfile" if block.identity_file.is_none() => {
-                        block.identity_file = Some(unquote(value));
+                        block.identity_file = Some(value);
                     }
                     _ => {}
                 }
@@ -322,39 +339,119 @@ fn collect(
     }
 }
 
-/// `Key value`, `Key = value` and `Key=value` are all legal.
-fn split_directive(line: &str) -> Option<(&str, &str)> {
-    let bytes = line.as_bytes();
-    let end = bytes
-        .iter()
-        .position(|c| c.is_ascii_whitespace() || *c == b'=')?;
-    let keyword = &line[..end];
-    let rest = line[end..].trim_start_matches([' ', '\t', '=']).trim();
-    if keyword.is_empty() || rest.is_empty() {
+/// Split one config line the way OpenSSH reads it: the keyword, then its
+/// arguments. Returns `None` for a blank line, a comment, or a keyword with
+/// no argument.
+///
+/// `Key value`, `Key = value` and `Key=value` are all legal: the keyword ends
+/// at whitespace or `=`, and one `=` may follow it. The rest is split as
+/// OpenSSH's `argv_split` does (since 8.7): whitespace separates arguments,
+/// `"…"` and `'…'` group them, a backslash escapes a quote, a backslash or
+/// (outside quotes) a space, and an argument that *begins* with `#` ends the
+/// line — so `Port 2222 # alt` is port 2222 and `Host web # prod box` names
+/// one host, not four. An unclosed quote makes ssh refuse the whole file;
+/// here it simply runs to the end of the line.
+pub(crate) fn split_directive(line: &str) -> Option<(String, Vec<String>)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    Some((keyword, rest))
-}
-
-fn unquote(s: &str) -> String {
-    s.trim_matches('"').to_string()
-}
-
-/// A directive value as ssh config must see it: ssh splits on whitespace and
-/// treats extra words as a fatal error for the whole file (and every file that
-/// includes it), so a value holding a space — `C:\Users\John Doe\.ssh\key`,
-/// a Windows user name — has to be quoted.
-pub fn quote_value(s: &str) -> String {
-    if s.contains(char::is_whitespace) {
-        format!("\"{s}\"")
-    } else {
-        s.to_string()
+    let end = line
+        .find(|c: char| c.is_ascii_whitespace() || c == '=')
+        .unwrap_or(line.len());
+    let keyword = &line[..end];
+    let mut rest = line[end..].trim_start_matches([' ', '\t']);
+    if let Some(after) = rest.strip_prefix('=') {
+        rest = after.trim_start_matches([' ', '\t']);
     }
+    let args = split_args(rest);
+    if keyword.is_empty() || args.is_empty() {
+        return None;
+    }
+    Some((keyword.to_string(), args))
+}
+
+/// OpenSSH's `argv_split` with comments ending the line; see `split_directive`.
+fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = s.chars().peekable();
+    loop {
+        while matches!(chars.peek(), Some(' ' | '\t')) {
+            chars.next();
+        }
+        match chars.peek() {
+            None | Some('#') => break,
+            _ => {}
+        }
+        let mut arg = String::new();
+        let mut quote: Option<char> = None;
+        while let Some(c) = chars.next() {
+            match (c, quote) {
+                ('\\', _) => match chars.peek() {
+                    Some(&next)
+                        if matches!(next, '\'' | '"' | '\\')
+                            || (quote.is_none() && next == ' ') =>
+                    {
+                        arg.push(next);
+                        chars.next();
+                    }
+                    // Anything else is not an escape, and the backslash
+                    // stays: `C:\Users\me` reads as written.
+                    _ => arg.push('\\'),
+                },
+                (' ' | '\t', None) => break,
+                ('"' | '\'', None) => quote = Some(c),
+                (c, Some(q)) if c == q => quote = None,
+                (c, _) => arg.push(c),
+            }
+        }
+        out.push(arg);
+    }
+    out
+}
+
+/// A directive value as ssh config must see it, quoted when ssh would
+/// otherwise misread it. A wrong guess here is not one bad host: ssh refuses
+/// the whole file, and every file that includes it, so nothing on the
+/// machine connects. Quoting is needed for
+///
+/// - whitespace, which splits arguments (`C:\Users\John Doe\.ssh\key`);
+/// - a `'` or `"` anywhere, which open a quote (`/tmp/O'Brien/key`
+///   unquoted is "invalid quotes");
+/// - a leading `#`, which starts a comment (`User #admin` is "Missing
+///   argument"), and a leading `=`, which ssh takes for the separator;
+/// - `\\`, which ssh reads as one backslash, so a UNC path keeps both.
+///
+/// Inside the quotes a `"` is escaped, and so is a backslash ssh would
+/// otherwise read as an escape (before a quote, a backslash, or the closing
+/// quote). Other backslashes, as in every Windows path, stay as they are,
+/// which also keeps the line readable by OpenSSH older than 8.7.
+pub fn quote_value(s: &str) -> String {
+    let needs_quotes = s.is_empty()
+        || s.contains(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+        || s.starts_with(['#', '='])
+        || s.contains("\\\\");
+    if !needs_quotes {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::from('"');
+    for (i, &c) in chars.iter().enumerate() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' if matches!(chars.get(i + 1), None | Some('\\' | '"' | '\'')) => {
+                out.push_str("\\\\")
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Expand `~` and, on Windows, `%USERPROFILE%`-style paths.
 fn expand(path: &str) -> String {
-    let path = unquote(path);
+    let path = path.to_string();
     if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         if let Some(home) = dirs::home_dir() {
             return home.join(rest).display().to_string();
@@ -503,7 +600,7 @@ pub fn has_host(dir: &Path, alias: &str) -> bool {
             .any(|a| a.eq_ignore_ascii_case(alias))
 }
 
-/// Append a `Host` block for a profile so plain `ssh <alias>` works from any
+/// Add a `Host` block for a profile so plain `ssh <alias>` works from any
 /// terminal from now on. Returns the block that was written.
 ///
 /// Refuses rather than edits when the alias is already present: rewriting a
@@ -521,6 +618,13 @@ pub fn append_host(
     if alias.split_whitespace().count() != 1 {
         return Err(anyhow::anyhow!("the ssh alias cannot contain spaces"));
     }
+    // A quote or `#` on the Host line makes ssh refuse the whole file, and a
+    // `*`, `?` or `!` turns the alias into a pattern no one can dial.
+    if alias.contains(|c: char| c.is_control() || "\"'\\#*?!=".contains(c)) {
+        return Err(anyhow::anyhow!(
+            "the ssh alias cannot contain quotes, backslashes or any of # * ? ! ="
+        ));
+    }
     if has_host(dir, alias) {
         return Err(anyhow::anyhow!(
             "'{alias}' is already in {}. Pick another alias, or edit that block by hand.",
@@ -529,7 +633,7 @@ pub fn append_host(
     }
 
     let mut block = String::new();
-    block.push_str(&format!("\n# Added by easySSH\nHost {alias}\n"));
+    block.push_str(&format!("# Added by easySSH\nHost {alias}\n"));
     block.push_str(&format!("    HostName {}\n", quote_value(&profile.host)));
     block.push_str(&format!("    User {}\n", quote_value(&profile.username)));
     if profile.port != 22 {
@@ -553,23 +657,74 @@ pub fn append_host(
 
     crate::keys::ensure_dir(dir)?;
     let path = config_path_for(dir);
-
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .with_context(|| format!("opening {}", path.display()))?;
-    file.write_all(block.as_bytes())
+    // Write through a symlinked config (stow, chezmoi…) rather than replacing
+    // the link with a plain file.
+    let path = fs::canonicalize(&path).unwrap_or(path);
+    // Only a missing file counts as empty: one that exists but cannot be read
+    // must not be replaced by a file holding just this block.
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let body = insert_host_block(&raw, &block);
+    // Write-then-rename (0600) so an interrupted write cannot truncate the
+    // user's config.
+    crate::store::write_atomic(&path, &body)
         .with_context(|| format!("writing {}", path.display()))?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    Ok(block)
+}
+
+/// The config with `block` added where ssh will actually use it.
+///
+/// OpenSSH keeps the first value it sees for each directive, so a block
+/// appended below `Host *` (or any wildcard, or a `Match`) would have its
+/// User and Port silently overridden by that catch-all. It goes just above
+/// the first such line instead — above any comment directly over it, which
+/// belongs to that block — and at the end only when there is none. The
+/// rest of the file is kept byte for byte.
+fn insert_host_block(raw: &[u8], block: &str) -> Vec<u8> {
+    // Byte offset where each line starts, and whether it is a comment.
+    let mut lines: Vec<(usize, &[u8])> = Vec::new();
+    let mut start = 0;
+    for piece in raw.split_inclusive(|b| *b == b'\n') {
+        lines.push((start, piece));
+        start += piece.len();
     }
 
-    Ok(block.trim_start_matches('\n').to_string())
+    let catch_all = lines.iter().position(|(_, line)| {
+        let Some((keyword, args)) = split_directive(&String::from_utf8_lossy(line)) else {
+            return false;
+        };
+        keyword.eq_ignore_ascii_case("match")
+            || (keyword.eq_ignore_ascii_case("host") && args.iter().any(|p| p.contains(['*', '?'])))
+    });
+
+    let mut out = Vec::with_capacity(raw.len() + block.len() + 2);
+    match catch_all {
+        Some(mut index) => {
+            while index > 0 && lines[index - 1].1.trim_ascii_start().starts_with(b"#") {
+                index -= 1;
+            }
+            let at = lines[index].0;
+            out.extend_from_slice(&raw[..at]);
+            out.extend_from_slice(block.as_bytes());
+            out.push(b'\n');
+            out.extend_from_slice(&raw[at..]);
+        }
+        None => {
+            out.extend_from_slice(raw);
+            if !raw.is_empty() {
+                if !raw.ends_with(b"\n") {
+                    out.push(b'\n');
+                }
+                out.push(b'\n');
+            }
+            out.extend_from_slice(block.as_bytes());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -598,10 +753,6 @@ mod tests {
             &dir,
             "config",
             "\
-Host *
-    User fallback
-    Port 2200
-
 Host web
     HostName 10.0.0.5
     User deploy
@@ -612,12 +763,16 @@ Host db
     Hostname=db.internal
     Port 5432
     IdentityFile ~/.ssh/id_db
+
+Host *
+    User fallback
+    Port 2200
 ",
         );
         let hosts = parse_config(&cfg).unwrap();
         let get = |a: &str| hosts.iter().find(|h| h.alias == a).unwrap().clone();
 
-        // Explicit values win; unset ones fall back to `Host *`.
+        // Explicit values win; unset ones fall back to the `Host *` below.
         let web = get("web");
         assert_eq!(web.hostname, "10.0.0.5");
         assert_eq!(web.user.as_deref(), Some("deploy"));
@@ -635,6 +790,214 @@ Host db
 
         // The wildcard pattern is not itself a connectable host.
         assert!(!hosts.iter().any(|h| h.alias == "*"));
+    }
+
+    /// OpenSSH keeps the first value it sees, so a `Host *` *above* a host
+    /// overrides it (`ssh -G web` says `user fallback`), and a host matched
+    /// by a pattern or ruled out by a `!pattern` follows suit.
+    #[test]
+    fn the_first_matching_value_wins_as_in_openssh() {
+        let dir = tmpdir("first-wins");
+        let cfg = write(
+            &dir,
+            "config",
+            "\
+Host *
+    User fallback
+
+Host web
+    HostName 10.0.0.5
+    User deploy
+    Port 2222
+    Port 3333
+
+Host web?
+    Port 7
+
+Host !db *
+    IdentityFile ~/.ssh/not_for_db
+
+Host db webx
+",
+        );
+        let hosts = parse_config(&cfg).unwrap();
+        let get = |a: &str| hosts.iter().find(|h| h.alias == a).unwrap().clone();
+
+        let web = get("web");
+        assert_eq!(web.user.as_deref(), Some("fallback"));
+        assert_eq!(web.port, 2222, "the first Port line in the block wins");
+        assert!(web.identity_file.unwrap().ends_with("not_for_db"));
+
+        assert_eq!(get("webx").port, 7);
+        assert_eq!(get("db").port, 22);
+        assert_eq!(get("db").identity_file, None);
+    }
+
+    fn args(line: &str) -> Vec<String> {
+        split_directive(line).map(|(_, a)| a).unwrap_or_default()
+    }
+
+    /// Lines are split as OpenSSH's `argv_split` splits them.
+    #[test]
+    fn directives_split_like_openssh() {
+        assert_eq!(args("Host web # prod box"), ["web"]);
+        assert_eq!(args("HostName 10.0.0.5 # staging"), ["10.0.0.5"]);
+        assert_eq!(args("Port 2222 # alt"), ["2222"]);
+        assert_eq!(args("IdentityFile '~/.ssh/my key'"), ["~/.ssh/my key"]);
+        assert_eq!(
+            args(r#"IdentityFile "C:\Users\John Doe\key""#),
+            [r"C:\Users\John Doe\key"]
+        );
+        assert_eq!(args(r"IdentityFile C:\Users\me\key"), [r"C:\Users\me\key"]);
+        assert_eq!(args(r#"User "a\"b""#), ["a\"b"]);
+        assert_eq!(args(r"User a\ b"), ["a b"]);
+        assert_eq!(args(r"IdentityFile /tmp/a\'b"), ["/tmp/a'b"]);
+        assert_eq!(args(r#"User a"b c"d"#), ["ab cd"]);
+        // A `#` inside an argument is not a comment.
+        assert_eq!(args("User a#b"), ["a#b"]);
+        assert_eq!(args("User \"#admin\""), ["#admin"]);
+        // One `=` may separate the keyword; a second one is the value's.
+        assert_eq!(
+            split_directive("Hostname=db.internal").unwrap().1,
+            ["db.internal"]
+        );
+        assert_eq!(args("User = foo"), ["foo"]);
+        assert_eq!(args("User==x"), ["=x"]);
+        assert_eq!(args("Host a b\tc"), ["a", "b", "c"]);
+        assert_eq!(
+            args("LocalForward 127.0.0.1:80 h:80"),
+            ["127.0.0.1:80", "h:80"]
+        );
+        // Nothing to read.
+        assert!(split_directive("  # a comment").is_none());
+        assert!(split_directive("").is_none());
+        assert!(split_directive("User # nothing").is_none());
+    }
+
+    /// Whatever `quote_value` writes, ssh — and so our own reader — reads
+    /// back as the original value.
+    #[test]
+    fn quoted_values_read_back_as_written() {
+        for value in [
+            "plain",
+            "John Doe",
+            "/tmp/OBrien's/key",
+            "#admin",
+            "=odd",
+            "a#b",
+            r"C:\Users\John Doe\.ssh\id_ed25519",
+            r"C:\Users\me\.ssh\key",
+            r"\\server\share\key",
+            r"C:\dir with space\",
+            r"O\'Brien",
+            "say \"hi\"",
+            "",
+        ] {
+            let line = format!("User {}", quote_value(value));
+            assert_eq!(args(&line), [value], "{line}");
+        }
+        // Values that need nothing are left exactly as they were.
+        assert_eq!(
+            quote_value(r"C:\Users\me\.ssh\key"),
+            r"C:\Users\me\.ssh\key"
+        );
+        assert_eq!(quote_value("a#b"), "a#b");
+        assert_eq!(quote_value("/tmp/OBrien's/key"), "\"/tmp/OBrien's/key\"");
+        assert_eq!(quote_value("#admin"), "\"#admin\"");
+    }
+
+    fn profile(host: &str, user: &str, port: u16) -> crate::model::Profile {
+        crate::model::Profile {
+            id: "id".into(),
+            name: "n".into(),
+            host: host.into(),
+            port,
+            username: user.into(),
+            auth: crate::model::AuthMethod::Password,
+            key_path: None,
+            tunnels: Vec::new(),
+            last_connected: None,
+            color: None,
+            key_installed: false,
+            from_config: false,
+            config_alias: None,
+            customized: true,
+            group: None,
+            added_by: None,
+        }
+    }
+
+    /// Found in review: the new block was appended below `Host *`, whose
+    /// User then won (`ssh -G myalias` said `user fallback`). It now goes
+    /// above the first wildcard, with that block's comment left on it.
+    #[test]
+    fn a_new_host_goes_above_the_catch_all() {
+        let dir = tmpdir("append-wild");
+        let original =
+            "Host old\n    HostName old.example\n\n# defaults\nHost *\n    User fallback\n";
+        write(&dir, "config", original);
+
+        append_host(&dir, "myalias", &profile("10.0.0.7", "deploy", 2222), false).unwrap();
+
+        let text = fs::read_to_string(dir.join("config")).unwrap();
+        assert_eq!(
+            text,
+            "Host old\n    HostName old.example\n\n\
+             # Added by easySSH\nHost myalias\n    HostName 10.0.0.7\n    User deploy\n    Port 2222\n\n\
+             # defaults\nHost *\n    User fallback\n"
+        );
+        let hosts = parse_config(&dir.join("config")).unwrap();
+        let mine = hosts.iter().find(|h| h.alias == "myalias").unwrap();
+        assert_eq!(mine.user.as_deref(), Some("deploy"));
+        assert_eq!(mine.port, 2222);
+    }
+
+    #[test]
+    fn a_new_host_goes_above_a_match_block_and_otherwise_at_the_end() {
+        let dir = tmpdir("append-match");
+        write(&dir, "config", "Host a\nMatch host *.corp\n    User corp\n");
+        append_host(&dir, "b", &profile("b.example", "me", 22), false).unwrap();
+        let text = fs::read_to_string(dir.join("config")).unwrap();
+        assert!(
+            text.find("Host b").unwrap() < text.find("Match").unwrap(),
+            "{text}"
+        );
+
+        // No catch-all: appended, the existing bytes untouched — even
+        // without a final newline, and not valid UTF-8.
+        let dir = tmpdir("append-end");
+        let original: &[u8] = b"# caf\xe9\nHost a\n    User x";
+        fs::write(dir.join("config"), original).unwrap();
+        let block = append_host(&dir, "b", &profile("b.example", "me", 22), false).unwrap();
+        let after = fs::read(dir.join("config")).unwrap();
+        assert!(after.starts_with(original));
+        assert!(after.ends_with(format!("\n\n{block}").as_bytes()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_host_is_written_through_a_symlinked_config() {
+        let dir = tmpdir("append-link");
+        let real = write(&dir, "real_config", "Host a\n");
+        std::os::unix::fs::symlink(&real, dir.join("config")).unwrap();
+        append_host(&dir, "b", &profile("b.example", "me", 22), false).unwrap();
+        assert!(fs::symlink_metadata(dir.join("config"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains("Host b"));
+    }
+
+    #[test]
+    fn an_alias_ssh_would_misread_is_refused() {
+        let dir = tmpdir("append-bad-alias");
+        for alias in ["o'brien", "#x", "web*", "!web", "a\"b"] {
+            assert!(
+                append_host(&dir, alias, &profile("h", "u", 22), false).is_err(),
+                "{alias}"
+            );
+        }
+        assert!(!dir.join("config").exists());
     }
 
     #[test]

@@ -133,9 +133,16 @@ fn matches_profile(entry: &str, profile: &Profile) -> bool {
 
 /// Remove the given entries and return how many lines were deleted.
 ///
-/// Each reference carries the fingerprint the UI displayed. If the file has
-/// changed since it was listed, the fingerprints will not line up and we
+/// Each reference carries the line number and fingerprint the UI displayed.
+/// If the file has changed since it was listed, they will not line up and we
 /// refuse the whole operation rather than delete something the user never saw.
+///
+/// The check cannot tell apart two lines holding the same key (a host's name
+/// and its IP, say) that swapped places, as a line removed above the target
+/// can make them; the reference carries nothing else to compare. It does
+/// make sure a line that never had a fingerprint — one that did not parse —
+/// still matches only an entry the list would have shown, never a comment or
+/// a blank line that moved into its place.
 pub fn remove(dir: &Path, refs: &[KnownHostRef]) -> Result<usize> {
     if refs.is_empty() {
         return Ok(0);
@@ -144,6 +151,9 @@ pub fn remove(dir: &Path, refs: &[KnownHostRef]) -> Result<usize> {
     if !path.is_file() {
         return Err(anyhow!("{} does not exist", path.display()));
     }
+    // Edit the file a symlinked known_hosts points at; replacing the link
+    // with a plain file would quietly fork it from the dotfiles it lives in.
+    let path = fs::canonicalize(&path).unwrap_or(path);
 
     let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let lines: Vec<&str> = text.lines().collect();
@@ -156,10 +166,12 @@ pub fn remove(dir: &Path, refs: &[KnownHostRef]) -> Result<usize> {
                 path.display()
             ));
         };
-        // An empty expected fingerprint means the line never parsed; match on
-        // the line's own content instead so those can still be removed.
-        let current = parse_line(r.line, raw.trim(), &[]);
-        if current.fingerprint != r.fingerprint {
+        // `list` never shows a blank line or a comment, so one at this
+        // position means the file moved. An empty fingerprint (a line that
+        // never parsed) would otherwise match it.
+        let trimmed = raw.trim();
+        let current = parse_line(r.line, trimmed, &[]);
+        if trimmed.is_empty() || trimmed.starts_with('#') || current.fingerprint != r.fingerprint {
             return Err(anyhow!(
                 "{} has changed since the list was loaded — reopen it and try again",
                 path.display()
@@ -420,5 +432,64 @@ mod tests {
         assert_eq!(remove(&dir, &refs).unwrap(), 1);
         assert_eq!(fs::read_to_string(path_for(&dir)).unwrap(), "");
         assert!(list(&dir, &[]).unwrap().is_empty());
+    }
+
+    /// Found in review: an entry that never parsed has no fingerprint, so
+    /// its reference matched any line without one, including a comment or
+    /// a blank line that moved into its place.
+    #[test]
+    fn an_unparsed_entry_never_matches_a_comment_or_blank_line() {
+        let dir = tmpdir("unparsed");
+        write(&dir, &format!("a.example {ED}\ngarbage\nb.example {ED}\n"));
+        let entries = list(&dir, &[]).unwrap();
+        let broken = entries.iter().find(|e| !e.parsed).unwrap().clone();
+        assert_eq!(broken.fingerprint, "");
+        let refs = vec![KnownHostRef {
+            line: broken.line,
+            fingerprint: broken.fingerprint.clone(),
+        }];
+
+        for moved in [
+            format!("a.example {ED}\n# a note\nb.example {ED}\n"),
+            format!("a.example {ED}\n\nb.example {ED}\n"),
+        ] {
+            write(&dir, &moved);
+            assert!(remove(&dir, &refs).is_err(), "{moved:?}");
+            assert_eq!(fs::read_to_string(path_for(&dir)).unwrap(), moved);
+        }
+
+        // Unmoved, it is removed as before.
+        write(&dir, &format!("a.example {ED}\ngarbage\nb.example {ED}\n"));
+        assert_eq!(remove(&dir, &refs).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(path_for(&dir)).unwrap(),
+            format!("a.example {ED}\nb.example {ED}\n")
+        );
+    }
+
+    /// A known_hosts kept by a dotfiles manager stays a symlink.
+    #[cfg(unix)]
+    #[test]
+    fn removing_writes_through_a_symlink() {
+        let dir = tmpdir("symlink");
+        let real = dir.join("dotfiles-known_hosts");
+        fs::write(&real, format!("a.example {ED}\nb.example {ED}\n")).unwrap();
+        std::os::unix::fs::symlink(&real, path_for(&dir)).unwrap();
+
+        let entries = list(&dir, &[]).unwrap();
+        let refs = vec![KnownHostRef {
+            line: entries[0].line,
+            fingerprint: entries[0].fingerprint.clone(),
+        }];
+        assert_eq!(remove(&dir, &refs).unwrap(), 1);
+
+        assert!(fs::symlink_metadata(path_for(&dir))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            format!("b.example {ED}\n")
+        );
     }
 }

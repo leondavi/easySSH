@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::model::{AuthMethod, Profile, SidebarLayout, Tunnel};
-use crate::sshconfig::quote_value;
+use crate::sshconfig::{quote_value, split_directive};
 
 mod sidecar;
 use sidecar::Meta;
@@ -71,28 +71,18 @@ fn parse(path: &Path) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
 
     for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
+        // Read as ssh reads it — quotes, escapes and trailing comments — so
+        // a hand edit like `Port 2222 # alt` means what it means to ssh.
+        let Some((keyword, args)) = split_directive(raw) else {
             continue;
-        }
-        // `Keyword value` and `Keyword=value` are both valid ssh config.
-        let mut parts = line.splitn(2, |c: char| c.is_whitespace() || c == '=');
-        let key = parts.next().unwrap_or("").to_ascii_lowercase();
-        let value = parts
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_start_matches('=')
-            .trim();
-        if value.is_empty() {
-            continue;
-        }
+        };
+        let key = keyword.to_ascii_lowercase();
 
         if key == "host" {
             // A pattern list is not something easySSH writes; take the first
             // word so a hand-edited block still resolves to one connection.
             out.push(Entry {
-                alias: value.split_whitespace().next().unwrap_or("").to_string(),
+                alias: args[0].clone(),
                 ..Default::default()
             });
             continue;
@@ -100,15 +90,17 @@ fn parse(path: &Path) -> Vec<Entry> {
         let Some(entry) = out.last_mut() else {
             continue;
         };
+        // ssh keeps the first value of each directive, so we do too.
+        let value = &args[0];
         match key.as_str() {
-            "hostname" => entry.hostname = Some(value.trim_matches('"').to_string()),
-            "user" => entry.user = Some(value.trim_matches('"').to_string()),
-            "port" => entry.port = value.parse().ok(),
+            "hostname" if entry.hostname.is_none() => entry.hostname = Some(value.clone()),
+            "user" if entry.user.is_none() => entry.user = Some(value.clone()),
+            "port" if entry.port.is_none() => entry.port = value.parse().ok(),
             "identityfile" if entry.identity_file.is_none() => {
-                entry.identity_file = Some(value.trim_matches('"').to_string());
+                entry.identity_file = Some(value.clone());
             }
             "localforward" => {
-                if let Some(f) = parse_forward(value) {
+                if let Some(f) = parse_forward(&args) {
                     entry.forwards.push(f);
                 }
             }
@@ -120,10 +112,9 @@ fn parse(path: &Path) -> Vec<Entry> {
 }
 
 /// `LocalForward [bind:]port host:hostport`, the two forms OpenSSH accepts.
-fn parse_forward(value: &str) -> Option<(u16, String, u16)> {
-    let mut words = value.split_whitespace();
-    let local = words.next()?;
-    let remote = words.next()?;
+fn parse_forward(args: &[String]) -> Option<(u16, String, u16)> {
+    let local = args.first()?;
+    let remote = args.get(1)?;
 
     // The local side may carry a bind address we always write as 127.0.0.1.
     let local_port: u16 = local.rsplit(':').next()?.parse().ok()?;
@@ -430,9 +421,11 @@ pub fn save(dir: &Path, profiles: &[Profile], layout: &SidebarLayout) -> io::Res
 }
 
 /// Write-then-rename so a crash mid-write cannot truncate what is there, and
-/// keep the result 0600 like the rest of `~/.ssh`.
+/// keep the result 0600 like the rest of `~/.ssh`. A symlinked file (a
+/// dotfiles manager's) is written through, not replaced by a plain file.
 fn write_private(path: &Path, body: impl AsRef<[u8]>) -> io::Result<()> {
-    crate::store::write_atomic(path, body)
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::store::write_atomic(&path, body)
 }
 
 /// Add `Include ez_config` to the user's config unless it is already there.
@@ -461,27 +454,29 @@ pub fn ensure_include(dir: &Path) -> io::Result<()> {
             ))
         }
     };
-    let existing = String::from_utf8_lossy(&raw);
+    // Each line is looked at on its own, as ssh would read it; the bytes of
+    // the file are never rebuilt from lossy text.
+    let lines: Vec<&[u8]> = raw.split_inclusive(|b| *b == b'\n').collect();
+    let include_args = |line: &[u8]| -> Option<Vec<String>> {
+        let (keyword, args) = split_directive(&String::from_utf8_lossy(line))?;
+        keyword.eq_ignore_ascii_case("include").then_some(args)
+    };
 
     // ssh resolves a relative Include against ~/.ssh, not the folder of the
     // file that includes it. Only the default location can say just
     // `ez_config`; any other folder must name its own file in full, or
     // `ssh -F <folder>/config` would pull in ~/.ssh/ez_config instead.
     let target = include_target(dir);
-    let present = existing.lines().any(|line| {
-        let line = line.trim();
-        if line.starts_with('#') {
-            return false;
-        }
-        let mut words = line.split_whitespace();
-        words.next().map(|w| w.eq_ignore_ascii_case("include")) == Some(true)
-            && words.any(|w| {
-                let w = w.trim_matches('"');
+    let present = lines
+        .iter()
+        .filter_map(|line| include_args(line))
+        .any(|args| {
+            args.iter().any(|w| {
                 // A relative line only counts where ssh would read it as
                 // this folder's file: in the default location.
                 is_managed(Path::new(w)) && (Path::new(w).is_absolute() || target == FILE_NAME)
             })
-    });
+        });
     if present {
         return Ok(());
     }
@@ -489,13 +484,27 @@ pub fn ensure_include(dir: &Path) -> io::Result<()> {
     // A folder that is not the default may carry the relative line an
     // earlier version wrote, which ssh reads as ~/.ssh/ez_config. That line
     // is easySSH's own, so it is pointed at this folder's file rather than
-    // left beside a second one.
+    // left beside a second one. Only that line changes, found by position —
+    // not by searching the text, which could hit `#Include ez_config_old`.
     if target != FILE_NAME {
-        let relative = format!("Include {FILE_NAME}");
-        let text = String::from_utf8_lossy(&raw);
-        if let Some(line) = text.lines().find(|l| l.trim() == relative) {
-            let fixed = text.replacen(line, &format!("Include {}", quote_value(&target)), 1);
-            return write_private(&path, fixed.as_bytes());
+        let old = lines
+            .iter()
+            .position(|line| include_args(line).is_some_and(|args| args == [FILE_NAME]));
+        if let Some(index) = old {
+            let mut body = Vec::with_capacity(raw.len() + target.len());
+            for (i, line) in lines.iter().enumerate() {
+                if i != index {
+                    body.extend_from_slice(line);
+                    continue;
+                }
+                body.extend_from_slice(format!("Include {}", quote_value(&target)).as_bytes());
+                if line.ends_with(b"\r\n") {
+                    body.extend_from_slice(b"\r\n");
+                } else if line.ends_with(b"\n") {
+                    body.push(b'\n');
+                }
+            }
+            return write_private(&path, &body);
         }
     }
 
@@ -524,9 +533,9 @@ fn include_target(dir: &Path) -> String {
     }
 }
 
-/// Whether a value can go into an ssh config line. Quotes are only written
-/// around values with spaces (`quote_value`), so a `"` would end the value
-/// early, and a line break would start a directive of its own.
+/// Whether a value can go into an ssh config line. A line break would start
+/// a directive of its own, and a `"`, though `quote_value` escapes it, is
+/// read as a quote by OpenSSH older than 8.7, which knows no escapes.
 fn safe_value(value: &str) -> bool {
     !value.contains(|c: char| c.is_control() || c == '"')
 }

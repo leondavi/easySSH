@@ -388,9 +388,10 @@ fn a_tunnel_ssh_could_not_parse_is_left_out_of_the_file() {
 /// tunnel, which would only write it out again.
 #[test]
 fn a_forward_ssh_would_reject_is_not_read_back() {
-    assert!(parse_forward("127.0.0.1:4200 http://localhost:4200/access:4200").is_none());
+    let args = |s: &str| -> Vec<String> { s.split_whitespace().map(String::from).collect() };
+    assert!(parse_forward(&args("127.0.0.1:4200 http://localhost:4200/access:4200")).is_none());
     assert_eq!(
-        parse_forward("127.0.0.1:4200 localhost:4200"),
+        parse_forward(&args("127.0.0.1:4200 localhost:4200")),
         Some((4200, "localhost".to_string(), 4200))
     );
 }
@@ -558,4 +559,143 @@ fn a_config_hosts_group_lives_in_the_layout_until_it_is_adopted() {
     save(&dir, std::slice::from_ref(&host), &layout).unwrap();
     assert_eq!(load(&dir)[0].group.as_deref(), Some("prod"));
     assert!(load_layout(&dir).config_groups.is_empty());
+}
+
+/// Found in review: only whitespace was quoted, so a key path with a `'`
+/// or a user name starting with `#` made ssh refuse ez_config ("invalid
+/// quotes", "Missing argument") and with it every config including it.
+#[test]
+fn quotes_and_a_leading_hash_are_quoted_and_read_back() {
+    let dir = tmpdir("quote-chars");
+    let mut p = profile("work", "10.0.0.5");
+    p.username = "#admin".into();
+    p.key_path = Some("/tmp/OBrien's/key".into());
+    save(&dir, std::slice::from_ref(&p), &SidebarLayout::default()).unwrap();
+
+    let text = fs::read_to_string(path_for(&dir)).unwrap();
+    assert!(text.contains("User \"#admin\"\n"), "{text}");
+    assert!(
+        text.contains("IdentityFile \"/tmp/OBrien's/key\"\n"),
+        "{text}"
+    );
+
+    let back = load(&dir);
+    assert_eq!(back[0].username, "#admin");
+    assert_eq!(back[0].key_path, p.key_path);
+}
+
+/// A hand edit is read as ssh reads it: a trailing comment is not part of
+/// the value, and single quotes group like double ones.
+#[test]
+fn hand_edits_with_comments_and_single_quotes_read_as_ssh_reads_them() {
+    let dir = tmpdir("hand-comments");
+    fs::write(
+        path_for(&dir),
+        "Host web # prod box\n\
+         \x20   HostName 10.0.0.5 # staging\n\
+         \x20   Port 2222 # alt\n\
+         \x20   User 'John Doe'\n\
+         \x20   IdentityFile '~/.ssh/my key'\n\
+         \x20   LocalForward 127.0.0.1:8080 localhost:80 # web ui\n",
+    )
+    .unwrap();
+    let back = load(&dir);
+    assert_eq!(back.len(), 1);
+    let web = &back[0];
+    assert_eq!(web.name, "web");
+    assert_eq!(web.host, "10.0.0.5");
+    assert_eq!(web.port, 2222);
+    assert_eq!(web.username, "John Doe");
+    assert_eq!(web.key_path.as_deref(), Some("~/.ssh/my key"));
+    assert_eq!(web.tunnels.len(), 1);
+    assert_eq!(web.tunnels[0].remote_port, 80);
+}
+
+/// An ordinary save, loaded and saved again, writes the same bytes.
+#[test]
+fn a_normal_file_round_trips_unchanged() {
+    let dir = tmpdir("round-trip");
+    let mut a = profile("alpha", "10.0.0.1");
+    a.port = 2200;
+    a.tunnels = vec![tunnel(8080, 80)];
+    let mut b = profile("beta", "beta.example");
+    b.auth = AuthMethod::Password;
+    b.key_path = None;
+    save(&dir, &[a, b], &SidebarLayout::default()).unwrap();
+    let first = fs::read(path_for(&dir)).unwrap();
+    let config_first = fs::read(dir.join("config")).unwrap();
+
+    save(&dir, &load(&dir), &SidebarLayout::default()).unwrap();
+    assert_eq!(fs::read(path_for(&dir)).unwrap(), first);
+    assert_eq!(fs::read(dir.join("config")).unwrap(), config_first);
+}
+
+/// Found in review: correcting an old relative Include rebuilt the whole
+/// config from lossy text (destroying bytes in other encodings) and
+/// replaced the first *substring* match, which could sit inside an earlier
+/// line such as `#Include ez_config_old`.
+#[test]
+fn correcting_an_old_include_changes_only_that_line() {
+    let dir = tmpdir("fix-include-bytes");
+    let before: &[u8] =
+        b"# caf\xe9\n#Include ez_config_old\r\nInclude ez_config\r\n\r\nHost mine\r\n";
+    fs::write(dir.join("config"), before).unwrap();
+
+    ensure_include(&dir).unwrap();
+
+    let after = fs::read(dir.join("config")).unwrap();
+    let want = format!(
+        "Include {}\r\n",
+        quote_value(
+            &fs::canonicalize(&dir)
+                .unwrap()
+                .join("ez_config")
+                .display()
+                .to_string()
+        )
+    );
+    let mut expected = b"# caf\xe9\n#Include ez_config_old\r\n".to_vec();
+    expected.extend_from_slice(want.as_bytes());
+    expected.extend_from_slice(b"\r\nHost mine\r\n");
+    assert_eq!(after, expected, "{}", String::from_utf8_lossy(&after));
+
+    // And it is now recognised: a second call changes nothing.
+    ensure_include(&dir).unwrap();
+    assert_eq!(fs::read(dir.join("config")).unwrap(), expected);
+}
+
+/// A folder whose path holds a space gets a quoted Include line, and that
+/// line is recognised on the next save rather than added again each time.
+#[test]
+fn a_quoted_include_line_is_recognised() {
+    let dir = tmpdir("include space");
+    save(&dir, &[profile("a", "1.1.1.1")], &SidebarLayout::default()).unwrap();
+    let once = fs::read_to_string(dir.join("config")).unwrap();
+    assert!(once.contains("Include \""), "{once}");
+    save(&dir, &[profile("a", "1.1.1.1")], &SidebarLayout::default()).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("config")).unwrap(), once);
+}
+
+/// ez_config and its sidecar kept by a dotfiles manager stay symlinks.
+#[cfg(unix)]
+#[test]
+fn ez_config_is_written_through_a_symlink() {
+    let dir = tmpdir("ez-symlink");
+    let real = dir.join("dotfiles-ez");
+    let real_meta = dir.join("dotfiles-ez-json");
+    fs::write(&real, "").unwrap();
+    fs::write(&real_meta, "").unwrap();
+    std::os::unix::fs::symlink(&real, path_for(&dir)).unwrap();
+    std::os::unix::fs::symlink(&real_meta, meta_path_for(&dir)).unwrap();
+
+    save(&dir, &[profile("a", "1.1.1.1")], &SidebarLayout::default()).unwrap();
+
+    for link in [path_for(&dir), meta_path_for(&dir)] {
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+    assert!(fs::read_to_string(&real).unwrap().contains("Host a\n"));
+    assert!(!fs::read_to_string(&real_meta).unwrap().is_empty());
 }

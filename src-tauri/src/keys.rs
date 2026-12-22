@@ -57,10 +57,13 @@ fn harden_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Windows has no POSIX mode bits; the equivalent is to strip the inherited
-/// ACEs and grant the current account alone. Best-effort — a key that could not
-/// be locked down is still a usable key for easySSH itself, and only the
-/// external `ssh` client is strict about it.
+/// Windows has no POSIX mode bits; the equivalent is to grant the current
+/// account full control and strip the inherited ACEs that let others read.
+///
+/// One icacls run does both, the grant listed first, and its exit status is
+/// checked. Done as two runs, as it once was, a grant that failed after the
+/// inheritance was removed left a key no one could read, easySSH included,
+/// and nothing said so.
 #[cfg(windows)]
 fn harden_file(path: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
@@ -68,23 +71,65 @@ fn harden_file(path: &Path) -> Result<()> {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let Ok(user) = std::env::var("USERNAME") else {
-        return Ok(());
-    };
-    if user.is_empty() {
-        return Ok(());
+    let account = windows_account().ok_or_else(|| {
+        anyhow!(
+            "could not tell which Windows account should own {}",
+            path.display()
+        )
+    })?;
+    let status = Command::new("icacls")
+        .arg(path)
+        .arg("/grant:r")
+        .arg(format!("{account}:F"))
+        .arg("/inheritance:r")
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .with_context(|| format!("running icacls on {}", path.display()))?;
+    if !status.success() {
+        return Err(anyhow!(
+            "icacls could not limit {} to {account} ({status})",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The current account as icacls takes it. The SID from `whoami` (`*S-1-…`)
+/// names it however the user name is spelled, localised or renamed;
+/// `DOMAIN\user` from the environment is the fallback.
+#[cfg(windows)]
+fn windows_account() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // `whoami /user /fo csv /nh` prints `"machine\user","S-1-5-21-…"`.
+    let sid = Command::new("whoami")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.trim()
+                .rsplit(',')
+                .next()
+                .map(|field| field.trim().trim_matches('"').to_string())
+        })
+        .filter(|sid| {
+            sid.starts_with("S-1-") && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    if let Some(sid) = sid {
+        return Some(format!("*{sid}"));
     }
 
-    let run = |args: &[String]| {
-        let _ = Command::new("icacls")
-            .arg(path)
-            .args(args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-    };
-    run(&["/inheritance:r".to_string()]);
-    run(&["/grant:r".to_string(), format!("{user}:F")]);
-    Ok(())
+    let user = std::env::var("USERNAME").ok().filter(|u| !u.is_empty())?;
+    match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() => Some(format!("{domain}\\{user}")),
+        _ => Some(user),
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
