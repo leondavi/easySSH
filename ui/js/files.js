@@ -346,6 +346,7 @@ function remoteBrowser(p, { mode, start, title, onChoose }) {
         pathInput.value = current;
         draw();
       } catch (e) {
+        if (seq !== goSeq) return;   // a late error must not cover a newer listing
         err.textContent = typeof e === "string" ? e : e?.message ?? String(e);
         err.hidden = false;
         list.replaceChildren(h("div", { class: "remote-empty", text: "Nothing to show." }));

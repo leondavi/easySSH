@@ -76,7 +76,7 @@ function renderDetail() {
   // HAS CHANGED" wall of text; here it comes with the way out.
   $("hostkey-note").hidden = !probeOf(p.id).host_key_changed;
 
-  $("check-tunnels").disabled = !st.connected;
+  $("check-tunnels").disabled = !st.connected || state.checkBusy;
 
   const fpRow = $("fingerprint-row");
   fpRow.hidden = !st.server_fingerprint;
@@ -344,7 +344,12 @@ async function reloadProfiles() {
   // The arrangement belongs to the .ssh location, so it can change with it.
   await reloadLayout();
   if (state.selectedId && !state.profiles.some((p) => p.id === state.selectedId)) {
-    state.selectedId = state.profiles[0]?.id ?? null;
+    // Through select(), so the next connection does not inherit the last
+    // one's command output, and its share-by-link state is fetched.
+    const next = state.profiles[0]?.id ?? null;
+    state.selectedId = null;
+    select(next);
+    return;
   }
   renderSidebar();
   renderDetail();

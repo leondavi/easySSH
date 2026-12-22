@@ -89,8 +89,11 @@ $("add-tunnel").addEventListener("click", () => selected() && tunnelSheet(select
 /* Test the connection and rebuild whatever has stopped working, now rather
    than on the supervisor's own unhurried schedule. */
 $("check-tunnels").addEventListener("click", async (e) => {
-  const btn = e.target;
-  const was = btn.textContent;
+  // The status poll re-renders while this runs; without the flag the button
+  // came back to life mid-check, and a second click left "Checking…" behind.
+  if (state.checkBusy) return;
+  const btn = e.currentTarget;
+  state.checkBusy = true;
   btn.disabled = true;
   btn.textContent = "Checking…";
   try {
@@ -100,7 +103,8 @@ $("check-tunnels").addEventListener("click", async (e) => {
   } catch (err) {
     fail(err);
   } finally {
-    btn.textContent = was;
+    state.checkBusy = false;
+    btn.textContent = "Check Now";
     btn.disabled = !statusOf(state.selectedId)?.connected;
   }
 });

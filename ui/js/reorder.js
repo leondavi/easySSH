@@ -179,13 +179,20 @@ let swallowClick = false;
  *  a drag once the pointer has moved a few pixels; until then it is a click. */
 function rowPointerDown(e) {
   if (e.button !== 0 || state.renaming || e.target.closest("input")) return;
-  const li = e.currentTarget.closest("li");
+  let li = e.currentTarget.closest("li");
+  const key = li?.dataset.key;
   const startX = e.clientX, startY = e.clientY;
   let drag = null;
 
   const onMove = (ev) => {
     if (!drag) {
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+      // A status update may have re-rendered the sidebar since the press;
+      // drag the row as it is now, not the detached one that was pressed.
+      if (!li?.isConnected && key) {
+        li = $("profile-list").querySelector(`li[data-key="${CSS.escape(key)}"]`);
+      }
+      if (!li?.isConnected) { stop(); return; }
       drag = beginDrag(li, startY);
       if (!drag) { stop(); return; }
     }

@@ -179,12 +179,26 @@ async function installSkill() {
   } catch (e) {
     const msg = String(e);
     if (msg.startsWith("exists:")) {
+      // Asked in a sheet of our own: the dialog plugin makes window.confirm
+      // asynchronous, so `!confirm(…)` was always false and the user's own
+      // SKILL.md was replaced without asking.
       const path = msg.slice(7);
-      if (!confirm(`${path} already exists and is different. Replace it with easySSH's skill?`)) return;
-      try {
-        await invoke("install_agent_skill", { overwrite: true });
-        toast(`Skill replaced at ${path}`, "success");
-      } catch (e2) { fail(e2); }
+      sheet((host, close) => {
+        const err = h("div", { class: "sheet-error", hidden: true });
+        const go = h("button", { class: "btn btn-danger", text: "Replace" });
+        bindSubmit(go, err, async () => {
+          await invoke("install_agent_skill", { overwrite: true });
+          close();
+          toast(`Skill replaced at ${path}`, "success");
+        });
+        mount(host,
+          h("h2", { text: "Replace the existing skill?" }),
+          h("p", { class: "sheet-sub",
+                   text: `${path} already exists and is different — perhaps edited by you. Replacing it puts easySSH's skill in its place.` }),
+          err,
+          h("div", { class: "sheet-actions" },
+            h("button", { class: "btn", text: "Keep Mine", onclick: close }), go));
+      }, { stack: !!currentSheet });
     } else fail(e);
   }
 }
