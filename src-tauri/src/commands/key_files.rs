@@ -161,6 +161,7 @@ pub async fn setup_key_auth(
     profile_id: String,
     password: String,
     key_path: Option<String>,
+    passphrase: Option<String>,
 ) -> Result<SetupResult, String> {
     let (profile, known_hosts) = {
         let inner = state.inner.lock().await;
@@ -187,6 +188,23 @@ pub async fn setup_key_auth(
     };
     tidy_key(&app, &key.path);
     let public_key = keys::authorized_keys_line(Path::new(&key.path)).map_err(anyhow_err)?;
+
+    // The install is proven by logging in with the key, which an encrypted
+    // key can only do unlocked. Check the passphrase here, before the server
+    // is touched: finding out afterwards left the key installed on the
+    // server and the connection still on its password.
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    if key.encrypted {
+        let Some(pass) = passphrase.as_deref() else {
+            return Err(format!(
+                "{} is protected by a passphrase. Enter it to set up login with this key.",
+                key.name
+            ));
+        };
+        if russh::keys::load_secret_key(&key.path, Some(pass)).is_err() {
+            return Err(format!("That passphrase does not unlock {}.", key.name));
+        }
+    }
 
     // The server may already accept this key. Then there is nothing to install
     // and no reason to have used the password at all.
@@ -251,7 +269,7 @@ pub async fn setup_key_auth(
         profile.port,
         &profile.username,
         Path::new(&key.path),
-        None,
+        passphrase.as_deref(),
         &known_hosts,
         // The install just ran over a live session to this host, so its key is
         // already recorded; learning is the right policy for a user-driven step.

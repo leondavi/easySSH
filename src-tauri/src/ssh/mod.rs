@@ -12,6 +12,8 @@ mod handler;
 mod health;
 #[cfg(test)]
 mod hostkey_tests;
+#[cfg(test)]
+mod login_tests;
 mod remote;
 #[cfg(test)]
 mod stalled_login_tests;
@@ -22,6 +24,7 @@ pub use handler::{Client, HostKeyChanged};
 pub use health::*;
 pub use remote::*;
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,8 +32,8 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use russh::client::{self, Config, Handle};
-use russh::keys::{load_secret_key, PrivateKeyWithHashAlg};
-use russh::Disconnect;
+use russh::keys::{load_secret_key, Algorithm, PrivateKeyWithHashAlg};
+use russh::{Disconnect, Preferred};
 
 use crate::model::{AuthMethod, Profile};
 
@@ -110,15 +113,78 @@ async fn logging_in<T>(
         })?
 }
 
-fn config() -> Arc<Config> {
+fn config(pinned: &[String]) -> Arc<Config> {
     Arc::new(Config {
         // Long enough to survive a slow VPN handshake, short enough to fail visibly.
         inactivity_timeout: Some(Duration::from_secs(3600)),
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
         nodelay: true,
+        preferred: Preferred {
+            key: Cow::Owned(host_key_order(pinned)),
+            ..Preferred::DEFAULT
+        },
         ..Default::default()
     })
+}
+
+/// russh's host key types, reordered so the types `known_hosts` already
+/// records for this host (`pinned`, from `hostpin::pinned_algorithms`) come
+/// first.
+///
+/// The server presents the key of whichever type is negotiated, and russh
+/// alone asks for ed25519 first. A host pinned only by its ECDSA or RSA key
+/// would then show a key known_hosts has never seen for it, and be refused
+/// as changed. Nothing is added or dropped, only reordered, so an unpinned
+/// host negotiates exactly as before.
+fn host_key_order(pinned: &[String]) -> Vec<Algorithm> {
+    let defaults = Preferred::DEFAULT.key;
+    let mut order: Vec<Algorithm> = Vec::with_capacity(defaults.len());
+    for name in pinned {
+        let Ok(recorded) = Algorithm::new(name) else {
+            continue;
+        };
+        for candidate in defaults.iter() {
+            let same = match (&recorded, candidate) {
+                // known_hosts writes every RSA key as `ssh-rsa`, but the key
+                // is the same whichever hash signs with it, so all three RSA
+                // names move up, SHA-2 first as russh already orders them.
+                (Algorithm::Rsa { .. }, Algorithm::Rsa { .. }) => true,
+                _ => recorded == *candidate,
+            };
+            if same && !order.contains(candidate) {
+                order.push(candidate.clone());
+            }
+        }
+    }
+    for candidate in defaults.iter() {
+        if !order.contains(candidate) {
+            order.push(candidate.clone());
+        }
+    }
+    order
+}
+
+/// How long reaching a host and finishing the key exchange may take.
+#[cfg(not(test))]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The socket for russh, and a second handle on the same socket that can
+/// shut it down after russh has taken the first one away.
+fn split_off_shutter(
+    socket: tokio::net::TcpStream,
+) -> Result<(tokio::net::TcpStream, std::net::TcpStream)> {
+    let socket = socket
+        .into_std()
+        .context("could not set up the connection")?;
+    let shutter = socket
+        .try_clone()
+        .context("could not set up the connection")?;
+    let socket =
+        tokio::net::TcpStream::from_std(socket).context("could not set up the connection")?;
+    Ok((socket, shutter))
 }
 
 /// What `open` hands back, before authentication.
@@ -145,13 +211,38 @@ async fn open(host: &str, port: u16, known_hosts: &Path, policy: HostKeyPolicy) 
         publish: publish.clone(),
     };
 
-    // Resolve and connect with a bounded timeout: an unreachable host should not
-    // leave the UI spinning on the OS default of ~75 seconds.
-    let connect = client::connect(config(), (host, port), handler);
-    let handle = match tokio::time::timeout(Duration::from_secs(20), connect)
+    let config = config(&crate::hostpin::pinned_algorithms(known_hosts, host, port));
+
+    // Resolve, connect and finish the key exchange under one bounded deadline:
+    // an unreachable host should not leave the UI spinning on the OS default
+    // of ~75 seconds.
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let timed_out = || anyhow!("timed out connecting to {host}:{port}");
+    let socket = tokio::time::timeout_at(deadline, tokio::net::TcpStream::connect((host, port)))
         .await
-        .map_err(|_| anyhow!("timed out connecting to {host}:{port}"))?
-    {
+        .map_err(|_| timed_out())?
+        .with_context(|| format!("could not reach {host}:{port}"))?;
+    if let Err(e) = socket.set_nodelay(true) {
+        log::warn!("could not set TCP_NODELAY for {host}:{port}: {e}");
+    }
+
+    // russh runs the session on a task of its own from the start of the key
+    // exchange, and abandoning the connect does not stop it: that task, and
+    // the socket, would live on until the hour-long inactivity timeout,
+    // since keepalives only start after login. A second handle on the same
+    // socket lets a connect that ran out of time shut it, which ends the task.
+    let (socket, shutter) = split_off_shutter(socket)?;
+    let connect = client::connect_stream(config, socket, handler);
+    let connected = match tokio::time::timeout_at(deadline, connect).await {
+        Ok(connected) => connected,
+        Err(_) => {
+            let _ = shutter.shutdown(std::net::Shutdown::Both);
+            return Err(timed_out());
+        }
+    };
+    // Closing this duplicate leaves the session's own socket open.
+    drop(shutter);
+    let handle = match connected {
         Ok(handle) => handle,
         Err(e) => {
             // A refused host key surfaces from russh as a generic handshake
@@ -233,30 +324,49 @@ async fn password_login(handle: &mut Handle<Client>, username: &str, password: &
         .await
         .context("password authentication failed")?;
 
-    if !result.success() {
-        // Some hosts disable `password` and only offer `keyboard-interactive`,
-        // which for a plain password prompt takes the same secret.
-        let ki = handle
-            .authenticate_keyboard_interactive_start(username, None)
-            .await;
-        let ok = match ki {
-            Ok(russh::client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. }) => {
-                let answers = vec![password.to_string(); prompts.len().max(1)];
-                matches!(
-                    handle
-                        .authenticate_keyboard_interactive_respond(answers)
-                        .await,
-                    Ok(russh::client::KeyboardInteractiveAuthResponse::Success)
-                )
-            }
-            Ok(russh::client::KeyboardInteractiveAuthResponse::Success) => true,
-            _ => false,
-        };
-        if !ok {
-            return Err(anyhow!("the server rejected that username or password"));
-        }
+    if !result.success() && !keyboard_interactive_login(handle, username, password).await {
+        return Err(anyhow!("the server rejected that username or password"));
     }
     Ok(())
+}
+
+/// The most info-request rounds answered in one keyboard-interactive login.
+/// OpenSSH with PAM takes two (the password prompt, then an empty round);
+/// a server still asking after this many is not asking for a password.
+const MAX_KBD_INTERACTIVE_ROUNDS: usize = 5;
+
+/// Log in over `keyboard-interactive` with the password, for hosts that
+/// disable `password` and only offer this, which for a plain password prompt
+/// takes the same secret.
+///
+/// The server may ask in several rounds. OpenSSH with PAM sends the password
+/// prompt, then a second request with no prompts at all, which must be
+/// answered (with no answers) before it says whether the login worked. Each
+/// round gets exactly as many answers as it has prompts: sshd drops the
+/// connection outright when the count is wrong.
+async fn keyboard_interactive_login(
+    handle: &mut Handle<Client>,
+    username: &str,
+    password: &str,
+) -> bool {
+    use russh::client::KeyboardInteractiveAuthResponse as Reply;
+
+    let mut reply = handle
+        .authenticate_keyboard_interactive_start(username, None)
+        .await;
+    for _ in 0..MAX_KBD_INTERACTIVE_ROUNDS {
+        match reply {
+            Ok(Reply::Success) => return true,
+            Ok(Reply::InfoRequest { prompts, .. }) => {
+                let answers = vec![password.to_string(); prompts.len()];
+                reply = handle
+                    .authenticate_keyboard_interactive_respond(answers)
+                    .await;
+            }
+            Ok(Reply::Failure { .. }) | Err(_) => return false,
+        }
+    }
+    matches!(reply, Ok(Reply::Success))
 }
 
 /// Connect using a private key file.

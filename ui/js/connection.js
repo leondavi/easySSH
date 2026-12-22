@@ -349,11 +349,21 @@ function setupSheet(p) {
     };
     rebuildKeys();
 
+    // Proving the installed key works means logging in with it, which a
+    // passphrase-protected key can only do unlocked. Asked for only then.
+    const pass = h("input", { type: "password", autocomplete: "off", placeholder: "Key passphrase" });
+    const passRows = field("Passphrase", pass, "Unlocks the key to check it logs in. Never written to disk.");
+    const chosenEncrypted = () => !!state.keys.find((k) => k.path === keySel.value)?.encrypted;
+    const showPass = () => { for (const row of passRows) row.hidden = !chosenEncrypted(); };
+    keySel.addEventListener("change", showPass);
+    showPass();
+
     const genBtn = h("button", { class: "btn btn-small", text: "Generate…",
       onclick: () => generateKeySheet(async (info) => {
         await reloadKeys();
         rebuildKeys();
         keySel.value = info.path;
+        showPass();
       }, { stack: true }) });
 
     const err = h("div", { class: "sheet-error", hidden: true });
@@ -362,10 +372,13 @@ function setupSheet(p) {
 
     bindSubmit(go, err, async () => {
       if (!keySel.value) throw "Choose or generate a key first.";
+      const encrypted = chosenEncrypted();
+      if (encrypted && !pass.value) throw "Enter the key's passphrase.";
       const result = await invoke("setup_key_auth", {
         profileId: p.id,
         password: pw.value,
         keyPath: keySel.value,
+        passphrase: encrypted ? pass.value : null,
       });
       await reloadKeys();
       await reloadProfiles();
@@ -380,6 +393,7 @@ function setupSheet(p) {
       toast("Passwordless login is set up", "success");
     });
     pw.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+    pass.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
 
     const cancel = h("button", { class: "btn", text: "Cancel", onclick: close });
 
@@ -390,6 +404,7 @@ function setupSheet(p) {
       agentWarning(p),
       ...field("Password", pw, "Used once, for this setup only. Never written to disk."),
       ...field("Key", h("div", { class: "grow", style: "display:flex;gap:6px" }, keySel, genBtn)),
+      ...passRows,
       note, err,
       h("div", { class: "sheet-actions" }, cancel, go));
   });

@@ -107,7 +107,7 @@ pub async fn spawn<R: Runtime>(
 ///
 /// Only `AddrInUse` is retried: every other bind failure is a real answer, and
 /// retrying it would only delay showing it.
-async fn spawn_rebinding<R: Runtime>(
+pub async fn spawn_rebinding<R: Runtime>(
     app: &AppHandle<R>,
     handle: Arc<Handle<Client>>,
     errors: Arc<Mutex<HashMap<String, String>>>,

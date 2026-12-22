@@ -29,7 +29,7 @@ fn a_passphrase_protected_key_can_be_loaded() {
 /// appliances) need it offered during the handshake.
 #[test]
 fn ecdsa_host_keys_are_accepted() {
-    let keys: Vec<String> = config()
+    let keys: Vec<String> = config(&[])
         .preferred
         .key
         .iter()
@@ -69,7 +69,7 @@ fn a_hashed_known_hosts_entry_is_recognised() {
 
 #[test]
 fn the_algorithms_real_servers_use_are_offered() {
-    let preferred = &config().preferred;
+    let preferred = &config(&[]).preferred;
     let kex: Vec<&str> = preferred.kex.iter().map(|k| k.as_ref()).collect();
     let cipher: Vec<&str> = preferred.cipher.iter().map(|c| c.as_ref()).collect();
     // The key exchanges 0.63 offered by default: post-quantum hybrid,

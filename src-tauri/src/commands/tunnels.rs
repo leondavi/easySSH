@@ -1,5 +1,7 @@
 //! Starting, stopping and restoring the local port forwards of a session.
 
+use std::sync::Arc;
+
 use tauri::{AppHandle, State};
 
 use super::{emit_status, err};
@@ -27,50 +29,68 @@ pub async fn start_tunnel(
             .clone()
     };
 
-    // Snapshot what the forward needs and let go of the lock before binding, so
-    // starting a tunnel never holds up the rest of the app — the restore sweep
-    // included.
-    let (handle, errors, counter) = {
-        let inner = state.inner.lock().await;
-        let live = inner
-            .sessions
-            .get(&profile_id)
-            .ok_or("connect to the host before starting a tunnel")?;
-        if live.tunnels.get(&tunnel_id).map(|t| t.is_alive()) == Some(true) {
-            return Err("that tunnel is already running".into());
-        }
-        (
-            live.session.handle.clone(),
-            live.tunnel_errors.clone(),
-            // Carry the count forward when this is a dead forward being
-            // started again rather than a brand new one.
-            live.tunnels.get(&tunnel_id).map(|t| t.connections.clone()),
-        )
-    };
-    let running = restore::spawn(&app, handle, errors, spec, counter).await?;
-
-    {
-        let mut inner = state.inner.lock().await;
-        if let Some(live) = inner.sessions.get_mut(&profile_id) {
-            if live.tunnels.get(&tunnel_id).is_some_and(|t| t.is_alive()) {
-                // Something else brought it up while we were binding; ours
-                // cannot have won the port, but stop it all the same.
-                running.stop();
+    // A rebuild of the connection can swap the session out while the forward
+    // is binding, leaving it on a handle that will never carry traffic again
+    // yet still reads as running. So the second attempt, on the new handle,
+    // is for that case only.
+    let mut rebuilt = false;
+    loop {
+        // Snapshot what the forward needs and let go of the lock before
+        // binding, so starting a tunnel never holds up the rest of the app —
+        // the restore sweep included.
+        let (handle, errors, counter) = {
+            let inner = state.inner.lock().await;
+            let live = inner
+                .sessions
+                .get(&profile_id)
+                .ok_or("connect to the host before starting a tunnel")?;
+            if live.tunnels.get(&tunnel_id).map(|t| t.is_alive()) == Some(true) {
                 return Err("that tunnel is already running".into());
             }
-            if let Some(old) = live.tunnels.remove(&tunnel_id) {
-                old.stop();
-            }
-            live.tunnel_errors.lock().await.remove(&tunnel_id);
-            // Switching a forward on is what marks it as wanted, which is what
-            // lets the supervisor tell a tunnel that broke from one the user
-            // turned off.
-            live.desired.insert(tunnel_id.clone());
-            live.tunnels.insert(tunnel_id, running);
+            (
+                live.session.handle.clone(),
+                live.tunnel_errors.clone(),
+                // Carry the count forward when this is a dead forward being
+                // started again rather than a brand new one.
+                live.tunnels.get(&tunnel_id).map(|t| t.connections.clone()),
+            )
+        };
+        let running = if rebuilt {
+            // The port was released by our own first attempt a moment ago.
+            restore::spawn_rebinding(&app, handle.clone(), errors, spec.clone(), counter).await?
         } else {
+            restore::spawn(&app, handle.clone(), errors, spec.clone(), counter).await?
+        };
+
+        let mut inner = state.inner.lock().await;
+        let Some(live) = inner.sessions.get_mut(&profile_id) else {
             running.stop();
             return Err("the session closed while the tunnel was starting".into());
+        };
+        if live.tunnels.get(&tunnel_id).is_some_and(|t| t.is_alive()) {
+            // Something else brought it up while we were binding; ours
+            // cannot have won the port, but stop it all the same.
+            running.stop();
+            return Err("that tunnel is already running".into());
         }
+        if !Arc::ptr_eq(&handle, &live.session.handle) {
+            running.stop();
+            if rebuilt {
+                return Err("the connection was just rebuilt; start the tunnel again".into());
+            }
+            rebuilt = true;
+            continue;
+        }
+        if let Some(old) = live.tunnels.remove(&tunnel_id) {
+            old.stop();
+        }
+        live.tunnel_errors.lock().await.remove(&tunnel_id);
+        // Switching a forward on is what marks it as wanted, which is what
+        // lets the supervisor tell a tunnel that broke from one the user
+        // turned off.
+        live.desired.insert(tunnel_id.clone());
+        live.tunnels.insert(tunnel_id, running);
+        break;
     }
 
     emit_status(&app, &state, &profile_id).await;

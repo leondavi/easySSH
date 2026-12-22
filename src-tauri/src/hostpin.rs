@@ -61,6 +61,37 @@ pub fn is_pinned(path: &Path, host: &str, port: u16) -> bool {
         .any(|line| line.marker.is_none() && host_matches(line.hosts, host, port))
 }
 
+/// The key types the known_hosts file at `path` records for `host:port`, in
+/// file order without repeats (`ssh-ed25519`, `ecdsa-sha2-nistp256`, ...).
+/// Only plain lines count: a revoked key or a certificate authority says
+/// nothing about which key the host itself was pinned with.
+///
+/// The connection asks for these key types first. A server offers one host
+/// key per type and the client picks; left to russh's own order (ed25519
+/// first), a host pinned only by its ECDSA key would present its ed25519 key
+/// instead, which reads as a changed key and is refused. OpenSSH prefers
+/// the recorded types for the same reason.
+pub fn pinned_algorithms(path: &Path, host: &str, port: u16) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    pinned_algorithms_in(&text, host, port)
+}
+
+/// `pinned_algorithms` on the file's text.
+pub fn pinned_algorithms_in(text: &str, host: &str, port: u16) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().filter_map(Line::parse) {
+        if line.marker.is_some() || !host_matches(line.hosts, host, port) {
+            continue;
+        }
+        if !out.iter().any(|a| a == line.algorithm) {
+            out.push(line.algorithm.to_string());
+        }
+    }
+    out
+}
+
 /// `pin_for` on the file's text.
 pub fn pin_in(text: &str, host: &str, port: u16, presented: &PublicKey) -> Pin {
     let mut matched = false;
@@ -378,6 +409,39 @@ mod tests {
             .map(|(n, _)| *n)
             .collect();
         assert_eq!(lines, [3]);
+    }
+
+    #[test]
+    fn pinned_algorithms_lists_the_types_recorded_for_the_host() {
+        let k = key();
+        let file = format!(
+            "prod.example ecdsa-sha2-nistp256 AAAA\n\
+             other.example ssh-rsa AAAA\n\
+             *.example ssh-rsa AAAA\n\
+             [prod.example]:2222 ssh-dss AAAA\n\
+             @revoked prod.example ssh-ed25519 AAAA\n\
+             @cert-authority prod.example ssh-ed25519 AAAA\n\
+             prod.example ecdsa-sha2-nistp256 BBBB\n\
+             {}",
+            line(HASHED, &k)
+        );
+        assert_eq!(
+            pinned_algorithms_in(&file, "prod.example", 22),
+            ["ecdsa-sha2-nistp256", "ssh-rsa"],
+            "markers and other ports say nothing about the host's own key"
+        );
+        // The wildcard line covers this host too.
+        assert_eq!(
+            pinned_algorithms_in(&file, "hashed.example", 22),
+            ["ssh-rsa", "ssh-ed25519"]
+        );
+        assert_eq!(
+            pinned_algorithms_in(&file, "prod.example", 2222),
+            ["ssh-dss"]
+        );
+        assert!(pinned_algorithms_in(&file, "elsewhere.test", 22).is_empty());
+        let missing = std::env::temp_dir().join("easyssh-no-such-known-hosts-algs");
+        assert!(pinned_algorithms(&missing, "prod.example", 22).is_empty());
     }
 
     #[test]
