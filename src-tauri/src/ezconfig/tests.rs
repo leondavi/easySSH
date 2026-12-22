@@ -645,13 +645,9 @@ fn correcting_an_old_include_changes_only_that_line() {
     let after = fs::read(dir.join("config")).unwrap();
     let want = format!(
         "Include {}\r\n",
-        quote_value(
-            &fs::canonicalize(&dir)
-                .unwrap()
-                .join("ez_config")
-                .display()
-                .to_string()
-        )
+        quote_value(&super::plain_path(
+            &fs::canonicalize(&dir).unwrap().join("ez_config")
+        ))
     );
     let mut expected = b"# caf\xe9\n#Include ez_config_old\r\n".to_vec();
     expected.extend_from_slice(want.as_bytes());
