@@ -624,6 +624,7 @@ mod tests {
                     names: vec!["x".into()],
                     bytes: 1,
                     archive: None,
+                    note: None,
                 }),
             )
             .unwrap();

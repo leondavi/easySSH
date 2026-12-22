@@ -74,6 +74,10 @@ pub struct Outcome {
     pub bytes: u64,
     /// For a send with compression: the archive's file name on the server.
     pub archive: Option<String>,
+    /// Something worth telling the user about a transfer that still worked,
+    /// such as files that changed on the server while they were fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The archive a compressed send leaves on the server.
@@ -381,7 +385,7 @@ pub fn pack_with(
     control: Option<&Control>,
 ) -> Result<u64> {
     let name = leaf_name(src)?;
-    let meta = std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
+    std::fs::metadata(src).with_context(|| format!("cannot read {}", src.display()))?;
     if let Some(m) = meter {
         m.total.store(estimate_tar_bytes(src), Ordering::Relaxed);
     }
@@ -398,15 +402,7 @@ pub fn pack_with(
         meter,
         control,
     });
-    // A symlink inside the folder is sent as a link, not as whatever it points
-    // at: following it could pull in a whole other tree, or loop.
-    tar.follow_symlinks(false);
-
-    let packed = if meta.is_dir() {
-        tar.append_dir_all(&name, src)
-    } else {
-        tar.append_path_with_name(src, &name)
-    };
+    let packed = append_tree(&mut tar, &name, src);
     // tar wraps the writer's error in its own, so a stop shows up here as an
     // ordinary I/O error; the control says what it really was.
     let stopped = || control.is_some_and(|c| c.is_stopping());
@@ -424,6 +420,123 @@ pub fn pack_with(
     writer.flush()?;
     drop(writer);
     Ok(std::fs::metadata(out)?.len())
+}
+
+/// Exactly `len` bytes of `r`: cut off if it has more, made up with zeros if
+/// it runs out first.
+///
+/// A tar header states a file's length before its contents follow, and the
+/// reader trusts it to find the next header. A file still being written to
+/// while it is packed (a live log) would otherwise put more bytes behind the
+/// header than it promised, or fewer if it was truncated, and every entry
+/// after it would be read out of step.
+fn exactly<R: std::io::Read>(r: R, len: u64) -> impl std::io::Read {
+    use std::io::Read;
+    r.take(len).chain(std::io::repeat(0)).take(len)
+}
+
+/// Add `src` to `tar` under `name`, and, if it is a folder, everything in it.
+///
+/// Walked here rather than left to tar's `append_dir_all`: that takes each
+/// file's length from its metadata, then copies the file to its end however
+/// long it has grown since, so one file written to while it was packed made
+/// the rest of the archive unreadable. Each file is written at the length
+/// its header gives (see [`exactly`]).
+///
+/// The item itself is followed if it is a link (the user picked what it
+/// points at); a link inside a folder is stored as a link, not as whatever it
+/// points at: following it could pull in a whole other tree, or loop.
+/// Parents come before their children, in name order.
+fn append_tree<W: Write>(tar: &mut tar::Builder<W>, name: &str, src: &Path) -> Result<()> {
+    let mut stack: Vec<(PathBuf, PathBuf)> = vec![(src.to_path_buf(), PathBuf::from(name))];
+    let mut root = true;
+    while let Some((path, entry)) = stack.pop() {
+        let meta = if std::mem::take(&mut root) {
+            std::fs::metadata(&path)
+        } else {
+            std::fs::symlink_metadata(&path)
+        }
+        .with_context(|| format!("cannot read {}", path.display()))?;
+        let ft = meta.file_type();
+        let mut header = tar::Header::new_gnu();
+        header.set_metadata_in_mode(&meta, tar::HeaderMode::Complete);
+        if ft.is_symlink() {
+            let target = std::fs::read_link(&path)
+                .with_context(|| format!("cannot read the link {}", path.display()))?;
+            tar.append_link(&mut header, &entry, &target)?;
+        } else if ft.is_dir() {
+            let mut children = Vec::new();
+            for child in std::fs::read_dir(&path)
+                .with_context(|| format!("cannot read {}", path.display()))?
+            {
+                let child = child.with_context(|| format!("cannot read {}", path.display()))?;
+                children.push((child.path(), entry.join(child.file_name())));
+            }
+            tar.append_data(&mut header, &entry, std::io::empty())?;
+            // Reversed, so popping visits them in name order.
+            children.sort_by(|a, b| b.1.cmp(&a.1));
+            stack.extend(children);
+        } else if ft.is_file() {
+            let file =
+                File::open(&path).with_context(|| format!("cannot read {}", path.display()))?;
+            // The length is taken from the open file, not the path, so it
+            // describes the very file being read even if the path was
+            // replaced in between.
+            let meta = file.metadata()?;
+            header.set_metadata_in_mode(&meta, tar::HeaderMode::Complete);
+            let len = meta.len();
+            header.set_size(len);
+            tar.append_data(&mut header, &entry, exactly(&file, len))?;
+        } else {
+            append_special(tar, &mut header, &meta, &path, &entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// A pipe or device inside a folder is recorded as itself, as tar always
+/// has; a socket cannot be archived and stops the pack.
+#[cfg(unix)]
+fn append_special<W: Write>(
+    tar: &mut tar::Builder<W>,
+    header: &mut tar::Header,
+    meta: &std::fs::Metadata,
+    path: &Path,
+    entry: &Path,
+) -> Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let ft = meta.file_type();
+    let kind = if ft.is_fifo() {
+        tar::EntryType::Fifo
+    } else if ft.is_char_device() {
+        tar::EntryType::Char
+    } else if ft.is_block_device() {
+        tar::EntryType::Block
+    } else if ft.is_socket() {
+        bail!("{}: a socket cannot be archived", path.display());
+    } else {
+        bail!("{} has an unknown file type", path.display());
+    };
+    header.set_entry_type(kind);
+    header.set_size(0);
+    let dev = meta.rdev();
+    let major = ((dev >> 32) & 0xffff_f000) | ((dev >> 8) & 0x0000_0fff);
+    let minor = ((dev >> 12) & 0xffff_ff00) | (dev & 0x0000_00ff);
+    header.set_device_major(major as u32)?;
+    header.set_device_minor(minor as u32)?;
+    tar.append_data(header, entry, std::io::empty())?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn append_special<W: Write>(
+    _tar: &mut tar::Builder<W>,
+    _header: &mut tar::Header,
+    _meta: &std::fs::Metadata,
+    path: &Path,
+    _entry: &Path,
+) -> Result<()> {
+    bail!("{} has an unknown file type", path.display())
 }
 
 /// A file's modification time as a zip timestamp (UTC; zip has no zone).
@@ -853,6 +966,38 @@ fn remote_failure(what: &str, done: &Finished) -> anyhow::Error {
     anyhow!("{what}: {detail}")
 }
 
+/// GNU tar's warning for a file written to while it was being archived.
+const CHANGED_WHILE_READ: &str = "file changed as we read it";
+
+/// When a fetch's `tar` failed only because files changed while it read
+/// them, the warning to pass on; otherwise `None`.
+///
+/// GNU tar exits with 1 for that, yet the archive it wrote is whole: each
+/// file is cut or padded to the length its header gives. Fetching a folder
+/// of live logs from a Linux server would otherwise always fail. The archive
+/// is still checked as it is unpacked, so a damaged one is caught there. Any
+/// other status, or 1 for another reason, is a real failure.
+fn changed_while_read(code: Option<u32>, stderr: &str) -> Option<String> {
+    if code != Some(1) || !stderr.contains(CHANGED_WHILE_READ) {
+        return None;
+    }
+    let files: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.contains(CHANGED_WHILE_READ))
+        .collect();
+    Some(match files.as_slice() {
+        [one] => format!(
+            "fetched, but it changed on the server while being read ({})",
+            one.trim()
+        ),
+        many => format!(
+            "fetched, but {} files changed on the server while being read; \
+             those may be cut short or only partly updated",
+            many.len()
+        ),
+    })
+}
+
 /// What the send script does with the upload once it has all arrived.
 #[derive(Debug, Clone)]
 enum Finish {
@@ -1120,6 +1265,7 @@ pub async fn send(
         names: vec![file_name.clone().unwrap_or(name)],
         bytes: sent,
         archive: file_name,
+        note: None,
     })
 }
 
@@ -1275,12 +1421,14 @@ pub async fn receive(
     tokio::io::AsyncWriteExt::flush(&mut out).await?;
     drop(out);
 
-    if code != Some(0) {
-        let done = Finished {
-            code,
-            stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
-        };
+    let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
+    let note = changed_while_read(code, &stderr);
+    if code != Some(0) && note.is_none() {
+        let done = Finished { code, stderr };
         return Err(remote_failure(&format!("could not fetch {remote}"), &done));
+    }
+    if let Some(note) = &note {
+        log::warn!("fetching {remote}: {note}");
     }
 
     // Everything is here; unpacking is local, quick and not interruptible.
@@ -1306,6 +1454,7 @@ pub async fn receive(
         names,
         bytes: got,
         archive: None,
+        note,
     })
 }
 
@@ -2193,5 +2342,152 @@ mod tests {
         pack_zip(&root.join("site"), &out, None, None).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(&out).unwrap()).unwrap();
         assert!(zip.by_name("site/x.txt").is_ok());
+    }
+
+    #[test]
+    fn exactly_cuts_or_pads_to_the_length_given() {
+        use std::io::Read;
+        let mut out = Vec::new();
+        exactly(&b"0123456789"[..], 4)
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out, b"0123");
+        out.clear();
+        exactly(&b"ab"[..], 5).read_to_end(&mut out).unwrap();
+        assert_eq!(out, b"ab\0\0\0");
+    }
+
+    /// Found in review: a file appended to while it was packed put more bytes
+    /// behind its header than the header promised, and the archive could not
+    /// be read past it.
+    #[test]
+    fn a_file_growing_while_packed_leaves_a_readable_archive() {
+        use std::io::Read;
+        use std::sync::atomic::AtomicBool;
+        let root = scratch("growing");
+        let src = root.join("logs");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.log"), vec![b'x'; 8 << 20]).unwrap();
+        std::fs::write(src.join("b.txt"), "after").unwrap();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (stop, path) = (stop.clone(), src.join("a.log"));
+            std::thread::spawn(move || {
+                let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+                while !stop.load(Ordering::Relaxed) {
+                    f.write_all(&[b'y'; 64 * 1024]).unwrap();
+                }
+            })
+        };
+        let archive = root.join("logs.tar.gz");
+        let packed = pack(&src, &archive);
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        packed.unwrap();
+
+        let gz = flate2::read::GzDecoder::new(File::open(&archive).unwrap());
+        let mut tar = tar::Archive::new(gz);
+        let mut seen = Vec::new();
+        for entry in tar.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().to_string_lossy().to_string();
+            let mut body = Vec::new();
+            entry.read_to_end(&mut body).unwrap();
+            assert_eq!(body.len() as u64, entry.header().size().unwrap());
+            if path == "logs/b.txt" {
+                assert_eq!(body, b"after");
+            }
+            seen.push(path);
+        }
+        assert_eq!(seen, ["logs", "logs/a.log", "logs/b.txt"]);
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("logs"), true).unwrap();
+        assert_eq!(std::fs::read(dest.join("logs/b.txt")).unwrap(), b"after");
+    }
+
+    /// The tree is walked by hand now; nested folders, an empty one, modes,
+    /// and a link inside (kept as a link, not followed) must all survive.
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_with_a_link_round_trips() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("tree-link");
+        let src = root.join("proj");
+        std::fs::create_dir_all(src.join("a/b/c")).unwrap();
+        std::fs::create_dir_all(src.join("empty")).unwrap();
+        std::fs::write(src.join("a/b/c/deep.txt"), "deep").unwrap();
+        std::fs::write(src.join("run.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(src.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        std::os::unix::fs::symlink("a/b/c/deep.txt", src.join("shortcut")).unwrap();
+        // A link out of the tree is stored as the link, not what it points at.
+        std::fs::write(root.join("secret"), "outside").unwrap();
+        std::os::unix::fs::symlink(root.join("secret"), src.join("out")).unwrap();
+
+        let archive = root.join("proj.tar.gz");
+        pack(&src, &archive).unwrap();
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("proj"), true).unwrap();
+        let got = dest.join("proj");
+        assert_eq!(
+            std::fs::read_to_string(got.join("a/b/c/deep.txt")).unwrap(),
+            "deep"
+        );
+        assert!(got.join("empty").is_dir());
+        let mode = std::fs::metadata(got.join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111, "{mode:o}");
+        assert_eq!(
+            std::fs::read_link(got.join("shortcut")).unwrap(),
+            Path::new("a/b/c/deep.txt")
+        );
+        assert_eq!(
+            std::fs::read_to_string(got.join("shortcut")).unwrap(),
+            "deep"
+        );
+        assert!(std::fs::symlink_metadata(got.join("out"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    /// A link chosen as the item itself is followed, for a file as for a
+    /// folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_packed_as_the_file() {
+        let root = scratch("linkfile");
+        std::fs::write(root.join("real.txt"), "real").unwrap();
+        std::os::unix::fs::symlink(root.join("real.txt"), root.join("alias.txt")).unwrap();
+        let archive = root.join("a.tar.gz");
+        pack(&root.join("alias.txt"), &archive).unwrap();
+        let dest = root.join("dest");
+        unpack(&archive, &dest, Some("alias.txt"), true).unwrap();
+        let meta = std::fs::symlink_metadata(dest.join("alias.txt")).unwrap();
+        assert!(meta.is_file());
+        assert_eq!(
+            std::fs::read_to_string(dest.join("alias.txt")).unwrap(),
+            "real"
+        );
+    }
+
+    /// GNU tar exits 1 when a file changed while it was read, yet its
+    /// archive is whole; only that case is let through.
+    #[test]
+    fn a_fetch_of_changing_files_is_not_a_failure() {
+        let warned = "tar: logs/app.log: file changed as we read it";
+        let note = changed_while_read(Some(1), warned).unwrap();
+        assert!(note.contains("logs/app.log"), "{note}");
+        let two = format!("{warned}\ntar: logs/b.log: file changed as we read it");
+        assert!(changed_while_read(Some(1), &two)
+            .unwrap()
+            .contains("2 files"));
+        assert!(changed_while_read(Some(0), "").is_none());
+        assert!(changed_while_read(Some(1), "tar: something else").is_none());
+        assert!(changed_while_read(Some(2), warned).is_none());
+        assert!(changed_while_read(None, warned).is_none());
     }
 }

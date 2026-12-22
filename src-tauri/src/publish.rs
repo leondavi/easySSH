@@ -30,7 +30,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -84,6 +84,15 @@ pub struct Shared {
 impl Shared {
     pub fn new(path: &Path) -> Result<Self> {
         let meta = std::fs::metadata(path).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+        // Only a file or a folder: a device such as `/dev/zero` reports a
+        // length of 0 and never ends, and a pipe would block whoever fetched
+        // it.
+        if !meta.is_file() && !meta.is_dir() {
+            bail!(
+                "{} cannot be shared: only files and folders can",
+                path.display()
+            );
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -426,7 +435,15 @@ fn list_folder(root: &Path, name: &str, token: &str, archive_name: &str) -> Stri
             if meta.is_dir() {
                 stack.push(path);
             } else if let Ok(rel) = path.strip_prefix(root) {
-                out.push_str(&rel.to_string_lossy().replace('\\', "/"));
+                // Each component percent-encoded, as the header promises a
+                // path to append to the URL: requests are decoded, so a name
+                // with `#`, `?`, `%` or a space listed raw would be cut short
+                // or decoded into a different name.
+                let encoded: Vec<String> = rel
+                    .components()
+                    .map(|c| encode_segment(&c.as_os_str().to_string_lossy()))
+                    .collect();
+                out.push_str(&encoded.join("/"));
                 out.push('\n');
                 count += 1;
                 if count >= MAX_LISTED {
@@ -481,7 +498,20 @@ async fn send_file<S: AsyncWrite + Unpin>(
             .await
         }
     };
-    let len = file.metadata().await?.len();
+    let meta = file.metadata().await?;
+    // Checked on the open file too: the path may have been swapped for a
+    // device since it was shared or listed.
+    if !meta.is_file() {
+        return respond_text(
+            stream,
+            404,
+            "Not Found",
+            "not a file that can be sent\n",
+            head_only,
+        )
+        .await;
+    }
+    let len = meta.len();
     let head = format!(
         "HTTP/1.1 200 OK\r\n\
          Content-Type: application/octet-stream\r\n\
@@ -493,7 +523,15 @@ async fn send_file<S: AsyncWrite + Unpin>(
     );
     stream.write_all(head.as_bytes()).await?;
     if !head_only {
-        tokio::io::copy(&mut file, stream).await?;
+        // Exactly the length announced: a file still growing would send
+        // bytes past the end the client was told about, which it would take
+        // for the start of a next response, or ignore.
+        let copied = tokio::io::copy(&mut (&mut file).take(len), stream).await?;
+        if copied < len {
+            // It shrank since; the client sees the connection close short of
+            // Content-Length, which it reports as an incomplete download.
+            bail!("{} shrank while it was being sent", path.display());
+        }
     }
     stream.flush().await?;
     Ok(())
@@ -890,5 +928,100 @@ mod tests {
         assert_eq!(percent_decode(&encode_segment(name)), name);
         assert_eq!(percent_decode("bad%zzescape"), "bad%zzescape");
         assert_eq!(percent_decode("trailing%4"), "trailing%4");
+    }
+
+    /// Found in review: the listing printed raw paths, while requests are
+    /// percent-decoded, so a name with `#`, `?`, `%` or a space could not be
+    /// fetched at the path the listing gave.
+    #[tokio::test]
+    async fn every_listed_path_fetches_its_file() {
+        let dir = scratch("odd-names");
+        let root = dir.join("odd");
+        let names = ["a#b.txt", "what?.txt", "100%.txt", "two words.txt"];
+        std::fs::create_dir_all(root.join("sub dir#1")).unwrap();
+        for n in names {
+            std::fs::write(root.join(n), n).unwrap();
+            std::fs::write(root.join("sub dir#1").join(n), format!("inner {n}")).unwrap();
+        }
+        let shared = Arc::new(Shared::new(&root).unwrap());
+        let (token, _) = shared.current();
+        let listing = get(shared.clone(), &req(&shared.url_path())).await;
+        let body = listing.split("\r\n\r\n").nth(1).unwrap();
+        let paths: Vec<&str> = body
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .collect();
+        assert_eq!(paths.len(), names.len() * 2, "{body}");
+        assert!(paths.contains(&"sub%20dir%231/a%23b.txt"), "{body}");
+        for p in paths {
+            let got = get(shared.clone(), &req(&format!("/{token}/odd/{p}"))).await;
+            assert!(got.starts_with("HTTP/1.1 200"), "{p}: {got}");
+            let want = percent_decode(p.rsplit('/').next().unwrap());
+            assert!(got.ends_with(&want), "{p}: {got}");
+        }
+    }
+
+    /// Found in review: sharing a device streamed forever under a
+    /// Content-Length of 0. Only files and folders can be shared.
+    #[cfg(unix)]
+    #[test]
+    fn only_files_and_folders_can_be_shared() {
+        let err = Shared::new(Path::new("/dev/zero")).err().unwrap();
+        assert!(err.to_string().contains("only files and folders"), "{err}");
+    }
+
+    /// A file is sent at exactly the length announced, even if it has grown
+    /// by the time the body is copied.
+    #[tokio::test]
+    async fn a_file_is_sent_at_its_announced_length() {
+        let dir = scratch("exact");
+        let path = dir.join("grow.log");
+        std::fs::write(&path, "0123456789").unwrap();
+        // A writer whose first write is the head; the file grows right after
+        // it, before the body is copied.
+        struct GrowAfterHead {
+            out: Vec<u8>,
+            path: PathBuf,
+            grown: bool,
+        }
+        impl AsyncWrite for GrowAfterHead {
+            fn poll_write(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                self.out.extend_from_slice(buf);
+                if !self.grown {
+                    self.grown = true;
+                    let mut f = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&self.path)
+                        .unwrap();
+                    std::io::Write::write_all(&mut f, b"EXTRA").unwrap();
+                }
+                std::task::Poll::Ready(Ok(buf.len()))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        let mut w = GrowAfterHead {
+            out: Vec::new(),
+            path: path.clone(),
+            grown: false,
+        };
+        send_file(&mut w, &path, "grow.log", false).await.unwrap();
+        let out = String::from_utf8(w.out).unwrap();
+        assert!(out.contains("Content-Length: 10\r\n"), "{out}");
+        assert!(out.ends_with("\r\n\r\n0123456789"), "{out}");
     }
 }
