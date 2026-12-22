@@ -460,12 +460,11 @@ fn an_added_folder_includes_its_own_ez_config_by_full_path() {
     fs::write(dir.join("config"), "Host mine\n    HostName example.com\n").unwrap();
     save(&dir, &[profile("a", "1.1.1.1")], &SidebarLayout::default()).unwrap();
     let text = fs::read_to_string(dir.join("config")).unwrap();
-    let want = fs::canonicalize(&dir).unwrap().join("ez_config");
+    let want = super::plain_path(&fs::canonicalize(&dir).unwrap().join("ez_config"));
     assert!(
-        text.lines().any(
-            |l| l.trim_matches('"') == format!("Include {}", want.display())
-                || l == format!("Include \"{}\"", want.display())
-        ),
+        text.lines()
+            .any(|l| l.trim_matches('"') == format!("Include {want}")
+                || l == format!("Include \"{want}\"")),
         "{text}"
     );
     assert!(
@@ -698,4 +697,23 @@ fn ez_config_is_written_through_a_symlink() {
     }
     assert!(fs::read_to_string(&real).unwrap().contains("Host a\n"));
     assert!(!fs::read_to_string(&real_meta).unwrap().is_empty());
+}
+
+/// Found in CI: on Windows the Include line named the verbatim `\\?\C:\…`
+/// path, which the quoting then escaped as if it were a network path.
+#[test]
+fn include_paths_drop_the_windows_verbatim_prefix() {
+    use std::path::Path;
+    assert_eq!(
+        super::plain_path(Path::new(r"\\?\C:\Users\me\x\ez_config")),
+        r"C:\Users\me\x\ez_config"
+    );
+    assert_eq!(
+        super::plain_path(Path::new(r"\\?\UNC\srv\share\ez_config")),
+        r"\\srv\share\ez_config"
+    );
+    assert_eq!(
+        super::plain_path(Path::new("/home/me/x/ez_config")),
+        "/home/me/x/ez_config"
+    );
 }

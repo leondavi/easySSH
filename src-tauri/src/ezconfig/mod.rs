@@ -529,7 +529,21 @@ fn include_target(dir: &Path) -> String {
     if is_default {
         FILE_NAME.to_string()
     } else {
-        canon(dir).join(FILE_NAME).display().to_string()
+        plain_path(&canon(dir).join(FILE_NAME))
+    }
+}
+
+/// A path as a person (and ssh) writes it. On Windows `canonicalize` returns
+/// the verbatim form, `\\?\C:\…` or `\\?\UNC\server\…`, which ssh does not
+/// expect, and whose leading `\\` would be quoted as a network path.
+pub(crate) fn plain_path(path: &Path) -> String {
+    let s = path.display().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+        _ => s,
     }
 }
 

@@ -937,7 +937,12 @@ mod tests {
     async fn every_listed_path_fetches_its_file() {
         let dir = scratch("odd-names");
         let root = dir.join("odd");
-        let names = ["a#b.txt", "what?.txt", "100%.txt", "two words.txt"];
+        // `?` cannot appear in a Windows file name.
+        let names: &[&str] = if cfg!(windows) {
+            &["a#b.txt", "100%.txt", "two words.txt"]
+        } else {
+            &["a#b.txt", "what?.txt", "100%.txt", "two words.txt"]
+        };
         std::fs::create_dir_all(root.join("sub dir#1")).unwrap();
         for n in names {
             std::fs::write(root.join(n), n).unwrap();
