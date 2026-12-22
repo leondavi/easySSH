@@ -1,0 +1,80 @@
+Package: easy-ssh
+Architecture: amd64
+Version: 1.6.6
+Priority: optional
+Maintainer: easySSH contributors
+Installed-Size: 9134
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/easySSH_1.6.6_amd64.deb
+Size: 3991854
+MD5sum: 14aad05dad799f45cfbc12cd59790302
+SHA1: 42895958eb11f021a3baa103baa22f9c008871ca
+SHA256: c0e9bb5992e11168d8a065ca73b613be404bb2619d317eff5a6a71cfdd4375db
+SHA512: ee51a29573023d6fa6e73675854ecfe9f678fd1946180520fd5496d4e81c010936dbdd1dc4d6370407c284acb0657a84b994387c0f7aeee80d89b97ed7cb8b86
+Description: Effortless SSH connections and remote web tunnels
+ easySSH connects to remote servers with a password, installs your public key for passwordless logins from then on, opens a real terminal already connected, and forwards remote web services to your browser.
+
+Package: easy-ssh
+Architecture: amd64
+Version: 1.6.7
+Priority: optional
+Maintainer: easySSH contributors
+Installed-Size: 9381
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/easySSH_1.6.7_amd64.deb
+Size: 4114626
+MD5sum: ca0abf7623608caf294e05680460da5e
+SHA1: 278e5a0e8436026754b49507623244a9ec5cf6dc
+SHA256: 2a47ccfbf999f6772912d0314936c716f67ce0081e44b33654c90ad9cd5424bd
+SHA512: b26621de04a9cbeee75a758a427ac14c590ab6cbe582db69bc6c4427a84221ca44c576dddb2beea87cb3053d17f29d454639e70581243f701351f467b01ce013
+Description: Effortless SSH connections and remote web tunnels
+ easySSH connects to remote servers with a password, installs your public key for passwordless logins from then on, opens a real terminal already connected, and forwards remote web services to your browser.
+
+Package: easy-ssh
+Architecture: amd64
+Version: 1.6.9
+Priority: optional
+Maintainer: easySSH contributors
+Installed-Size: 9623
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/easySSH_1.6.9_amd64.deb
+Size: 4233658
+MD5sum: 5e7521dc871dd8b7cedc1570b3d39fa2
+SHA1: 4e7248ac6aad47f0c7ef5a90ca2636c8103ed353
+SHA256: 290593d8ec4e81c602420992904246ebdf61bef6bf7b39ee67f41191a84dd2e4
+SHA512: e6d2d3d97ce834c3acaf9765bc63fd1bc467695fccc46e173cadb6a03b8dadedea60eac00e1adc859244e09a574d57c24efbdee3585be339c3844f1082bea2fb
+Description: Effortless SSH connections and remote web tunnels
+ easySSH connects to remote servers with a password, installs your public key for passwordless logins from then on, opens a real terminal already connected, and forwards remote web services to your browser.
+
+Package: easy-ssh
+Architecture: amd64
+Version: 1.7.0
+Priority: optional
+Maintainer: easySSH contributors
+Installed-Size: 10219
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/easySSH_1.7.0_amd64.deb
+Size: 4511178
+MD5sum: 6d90212b0259d3fce5affcd2df4ccf44
+SHA1: 5ee545d84e5c8d8d93f52d3186cdefe3726ab438
+SHA256: a9edd84bde2db228f37dc60080f143e2c12017dae0860e6d3c22ba883231610f
+SHA512: 5beb2590e24561c5089dd2255747de0f504e8326beb2550bb32f7addf536b3478198e56f381a11381dd7cad0694d9e96955e61c1be6f162154ad726d81164ec9
+Description: Effortless SSH connections and remote web tunnels
+ easySSH connects to remote servers with a password, installs your public key for passwordless logins from then on, opens a real terminal already connected, and forwards remote web services to your browser.
+
+Package: easy-ssh
+Architecture: amd64
+Version: 1.7.1
+Priority: optional
+Maintainer: easySSH contributors
+Installed-Size: 10249
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/easySSH_1.7.1_amd64.deb
+Size: 4524390
+MD5sum: f7c47bb4ab4858b9bc2a9d5795403d9d
+SHA1: 2df2d18a0bbbcaab7f887f0c225194808e14afe2
+SHA256: 4a8b56d90c7fff68e39bff48c7b613c2af2e11935cbb7ee68a912f92f26b05de
+SHA512: b681a9d7bca909116eea5f3c325ca22caa23cbfee5075b15d65ee192b07eff1c1be9afd64ec474222b4871a3229b5b6bd3630fefebd1f047144ee9b8546401dc
+Description: Effortless SSH connections and remote web tunnels
+ easySSH connects to remote servers with a password, installs your public key for passwordless logins from then on, opens a real terminal already connected, and forwards remote web services to your browser.
+

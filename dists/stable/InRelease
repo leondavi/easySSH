@@ -1,0 +1,39 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 
+Codename: stable
+Components: main
+Date: Tue, 22 Dec 2026 02:03:49 +0000
+Description: easySSH packages
+Label: easySSH
+Origin: easySSH
+Suite: stable
+MD5Sum:
+ f30e44c04dd18c69753b59434133d184             3972 main/binary-amd64/Packages
+ f12dd18fdb455b7df659769f84ec814b             1328 main/binary-amd64/Packages.gz
+SHA1:
+ 9eaab2318cb4f425f8fde5eaeaa10b1dcd8d0926             3972 main/binary-amd64/Packages
+ 02fdffc35a11dc005b5db63b55aa0e281816b007             1328 main/binary-amd64/Packages.gz
+SHA256:
+ 57c085b1fee24af3e9085e0d1af9b6272e81cf413ac08c26c7de2febe37dbc93             3972 main/binary-amd64/Packages
+ f23879b1dc7808244f22491d0f97a3a9ff475b34976b549f356375bd17be3543             1328 main/binary-amd64/Packages.gz
+SHA512:
+ 91258857db775ec1720259e430b69e7fd71743622dacba8c89372d81941905c0b10a1a7eb6103ec1e14f2971ca4e6196e5586214f2dcd7050c5e99bb0c6ce7cc             3972 main/binary-amd64/Packages
+ 6cca9c37823600cef4bcfb19bee395bf7ec595eaede378e6deec99ea8398f22bbe3ab1867113bcb3e96413061294e958512fb6970f3ed05880e591a50bb64906             1328 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEFSCFbVGHKBtxIRs533h+oGVrtuEFAmsp2oUACgkQ33h+oGVr
+tuGkBA//UY0zg7wwc3ot7N7jbHbhWhU+5t3Sv9DYTEX3guLZzH4VYYBL22kf+50Q
+PW+ghDja1BbT0RXsZvlcCHwCulSj3w1yNbw+//3VEQTRbYpAk1m+AVamWRSraKW7
+n7Izgl4ekzbulNDgMCIhrvknnbo2XXEXsmB2+GYj40l5HeMKijTaqR0Q+x90wMVF
+AtCb4COjDJuWLAP5QFwQ0Okz52EOE9D9otMt6d5IXKcU3nFntfu1/QgWG/K0c2cF
+x32Yn7+PuH8WyhdxqcDadWeJ0V0NQGOuCwESv2NaFCVRjQkTT26nMIWZ0rMqC07k
+LHNL85FHbLKSKi3Rk7Muhg8VmNGoh3+ukYl0r/DvKh6JtKN3oq1V9Lw63ge35lvZ
+hDmvtr2tRpJ9aAroWJvqHoeytXjvmJPXq28rjDm92H/ZVrVdGiHzbx2VZrMpcYNa
+/mWLHvMdXii4QMsEn/kMNKldG1tmFv4HHeaZRiIPlZJhODVgS7CLK/UTemVkhTv2
+HAHt64CDuCMfoVDkVcClSKCxupiItpuvwXlmrxfU7sQMAQzL1uIVSEQ7D8aBrnV4
+Fi7zTaumyWDxh+V8S6VXv/IF49KSgJA7dtdNhvNkWIgj3vCvd3a3rC1KH8VFEcB1
+UK0YIKco0NDQklcGtb2rRkOR3fq8cobVQOBRx1VGp+ZYabnOPEA=
+=28xy
+-----END PGP SIGNATURE-----
